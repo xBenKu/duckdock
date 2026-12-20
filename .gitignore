@@ -17,3 +17,4 @@ plugins/weather/city.txt
 
 # Packages made by hand to send to someone
 0.2.0 release exe/
+.publish.ps1
