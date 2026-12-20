@@ -1,0 +1,12 @@
+{
+  "name": "Search",
+  "description": "Finds any file by name while you type.",
+  "run": [
+    "search.exe"
+  ],
+  "size": [
+    480,
+    420
+  ],
+  "cost": "medium: 120 MB, reads disks at start"
+}

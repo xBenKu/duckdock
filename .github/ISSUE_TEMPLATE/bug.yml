@@ -1,0 +1,31 @@
+name: Something does not work
+description: A fence, plugin, the wallpaper or an update misbehaves.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DUCKDOCK version
+      description: Settings → Behaviour shows it at the bottom.
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R, type winver, press Enter.
+      placeholder: "Windows 11 24H2"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin log
+      description: If a plugin is involved, paste %APPDATA%\DUCKDOCK\logs\<plugin>.log. It can hold folder names; remove anything private.
+      render: text

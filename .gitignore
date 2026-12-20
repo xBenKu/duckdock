@@ -1,0 +1,19 @@
+# Build output. A personal .cargo/config.toml can move it elsewhere, for example out of a synced folder.
+.cargo/
+target/
+*.tmp
+__pycache__/
+
+# Plugin programs are built from plugins/search and plugins/native: see tools/package.py
+plugins/*/*.exe
+dist/
+
+# The design mockups were made with the names and icons of a real desktop: they stay private.
+mockups/
+
+# Your own settings for a plugin
+plugins/weather/city.txt
+.release-notes.md
+
+# Packages made by hand to send to someone
+0.2.0 release exe/

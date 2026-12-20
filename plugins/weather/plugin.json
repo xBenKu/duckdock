@@ -1,0 +1,12 @@
+{
+  "name": "Weather",
+  "description": "Weather with ASCII icons, from open-meteo.com. Click it to choose a city.",
+  "run": [
+    "weather.exe"
+  ],
+  "size": [
+    352,
+    272
+  ],
+  "cost": "light: about 2 MB"
+}

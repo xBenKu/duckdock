@@ -1,0 +1,12 @@
+{
+  "name": "Disks",
+  "description": "Free space on every drive. Click a drive to open it.",
+  "run": [
+    "disks.exe"
+  ],
+  "size": [
+    352,
+    182
+  ],
+  "cost": "light: about 1 MB"
+}

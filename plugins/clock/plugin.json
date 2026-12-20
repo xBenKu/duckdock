@@ -1,0 +1,12 @@
+{
+  "name": "Clock",
+  "description": "Time and date in large digits.",
+  "run": [
+    "clock.exe"
+  ],
+  "size": [
+    320,
+    148
+  ],
+  "cost": "light: about 1 MB"
+}

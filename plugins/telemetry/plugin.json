@@ -1,0 +1,12 @@
+{
+  "name": "Telemetry",
+  "description": "Live processor, memory, graphics and network use.",
+  "run": [
+    "telemetry.exe"
+  ],
+  "size": [
+    352,
+    288
+  ],
+  "cost": "light: 0.1% CPU, about 2 MB"
+}
