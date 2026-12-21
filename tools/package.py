@@ -16,25 +16,20 @@ VERSION = re.search(r'^version = "(.+)"', (ROOT / 'Cargo.toml').read_text(), re.
 PLUGINS = {'clock': 'native', 'disks': 'native', 'telemetry': 'native', 'weather': 'native', 'search': 'search'}
 READ_ME = """DUCKDOCK {v}
 
-1. Rozpakuj ten folder gdziekolwiek, np. do Dokumentów. Nie musisz niczego instalować.
-2. Uruchom duckdock.exe. Jeśli Windows pokaże „System Windows ochronił ten komputer”,
-   kliknij „Więcej informacji”, a potem „Uruchom mimo to”.
-3. Ramki z ikonami pojawią się na pulpicie. Kliknij kaczkę przy zegarze, żeby otworzyć
-   ustawienia (albo uruchom duckdock.exe jeszcze raz). Prawy przycisk otwiera menu.
-4. Wtyczki (zegar, pogoda, dyski, telemetria, wyszukiwarka) włączasz w Settings → Plugins.
-   Pogoda: kliknij ją, wpisz swoje miasto w pierwszej linii pliku i zapisz.
-5. Program startuje razem z Windowsem. Wyłączysz to w Settings → Behaviour → „Start with Windows”.
-   Kliknięcie zegara zmienia jego styl.
-
-Wyłączanie: prawy przycisk na kaczce → Quit. Twoje zwykłe ikony wracają na pulpit.
-Ustawienia są w %APPDATA%\\DUCKDOCK. Folder z programem można potem przenieść:
-wystarczy raz uruchomić go z nowego miejsca.
-
----
-
 1. Unzip this folder anywhere. Nothing to install.
 2. Start duckdock.exe. If Windows says it protected your PC: "More info", then "Run anyway".
-3. Click the duck in the tray for settings. It starts with Windows; Settings can turn that off. Plugins are turned on in Settings → Plugins.
+3. Your icons appear in fences on the desktop. Click the duck in the tray for settings
+   (or start duckdock.exe again), right-click it for the menu.
+4. Turn on plugins in Settings > Plugins: clock, weather, disks, telemetry and search.
+   Weather: click it, write your city on the first line of the file, and save.
+   Clock: click it to change its style.
+5. DUCKDOCK starts with Windows. Settings > Behaviour > "Start with Windows" turns that off.
+
+To quit: right-click the duck > Quit. Your normal desktop icons come back.
+Settings are kept in %APPDATA%\\DUCKDOCK. You can move the program's folder:
+start it once from the new place.
+
+https://github.com/xBenKu/duckdock
 """
 
 def run(cmd, cwd):
@@ -49,7 +44,7 @@ def main():
     shutil.rmtree(pack, ignore_errors=True)
     (pack / 'plugins').mkdir(parents=True)
     shutil.copy(OUT / 'duckdock.exe', pack)
-    (pack / 'CZYTAJ MNIE.txt').write_text(READ_ME.format(v=VERSION), encoding='utf-8-sig')
+    (pack / 'README.txt').write_text(READ_ME.format(v=VERSION), encoding='utf-8-sig')
     shutil.copy(ROOT / 'assets/OFL.txt', pack / 'FONT-LICENSE.txt')
     for name in PLUGINS:
         exe = OUT / f'{name}.exe'
