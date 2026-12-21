@@ -42,6 +42,7 @@ A folder with a `plugin.json`:
 | `meter` | 0 to 1, draws `[####....]` between `text` and `right` |
 | `fill` | repeated between `text` and `right`, for example `.` or `-` |
 | `big` | `true` for large digits, such as a clock. In a big fence, digits, `:` and AM/PM turn into ASCII art |
+| `digits` | what `big` digits are made of: nothing for `#`, `self` (each digit from itself), `solid`, or `dots` for a dot matrix |
 | `tight` | `true` for less space between lines, for pictures made of characters |
 | `color` | `accent`, `muted`, `warn`, or nothing |
 | `right_color` | the same for `right`, and makes it as large as the text |

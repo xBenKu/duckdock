@@ -1,4 +1,4 @@
-//! The wallpaper. Two pictures share the same sky: the pond, and a plain one with the logo.
+//! The wallpaper. All pictures share the same sky: the pond, and plain ones with or without the logo.
 //! The pond: a slowly drifting sky, waves, and a duck that stays where it is.
 //! The sky is the dither field of the KAWAIKAWA terminal wallpaper.
 //! Same maths as `frame()` in mockups/src/app.js.
@@ -50,8 +50,9 @@ const WORD: [usize; 8] = [0, 1, 2, 3, 0, 4, 2, 3];
 const ROW_SHIFT: [i32; 5] = [0, 0, 1, 0, 1];
 /// From one letter to the next, in blocks.
 const PITCH: i32 = 9;
-/// Size of one logo block in dots.
+/// Size of one logo block in dots: in the middle, and in the corner.
 const BLOCK: (i32, i32) = (2, 3);
+const SMALL: (i32, i32) = (1, 2);
 
 const fn rgb(c: Rgb) -> u32 {
     0xff00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32
@@ -147,16 +148,22 @@ impl Pond {
         }
     }
 
-    /// Only the sky, with a small logo in its dark middle.
-    fn logo(&mut self, t: f32, col: &Colors, shift: (i32, i32)) {
+    /// Only the sky, with a logo in its dark middle or at the bottom left.
+    fn plain(&mut self, t: f32, col: &Colors, shift: (i32, i32), scene: Scene) {
         let (bg, far, ink) = (rgb(col.bg), rgb(col.far), rgb(col.duck));
         for (y, (px, sky)) in self.px.chunks_exact_mut(self.w).zip(self.sky.chunks_exact(self.w)).enumerate() {
             Self::sky_row(px, sky, y as i32 - shift.1, shift.0, far, bg);
         }
-        let (bw, bh) = BLOCK;
+        if scene == Scene::Clean {
+            return;
+        }
+        let small = scene == Scene::Corner;
+        let (bw, bh) = if small { SMALL } else { BLOCK };
         let width = WORD.len() as i32 * PITCH * bw;
-        let left = (self.w as i32 - width) / 2 + shift.0;
-        let top = self.h as i32 * 45 / 100 - 5 * bh / 2 + shift.1;
+        let (w, h) = (self.w as i32, self.h as i32);
+        // The corner logo stays clear of the taskbar.
+        let (left, top) = if small { (h * 3 / 100, h * 93 / 100 - 5 * bh) } else { ((w - width) / 2, h * 45 / 100 - 5 * bh / 2) };
+        let (left, top) = (left + shift.0, top + shift.1);
         let mut block = |x: i32, y: i32| {
             for (x, y) in (y..y + bh).flat_map(|y| (x..x + bw).map(move |x| (x, y))) {
                 if x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32 {
@@ -167,7 +174,7 @@ impl Pond {
         for row in 0..5 {
             // Now and then one row jumps aside for a moment, like on the original.
             let jump = t % 3.6 > 3.45 && (t / 3.6) as usize % 5 == row;
-            let x0 = left + ROW_SHIFT[row] + if jump { 3 } else { 0 };
+            let x0 = left + ROW_SHIFT[row] + if jump { bw * 3 / 2 } else { 0 };
             for (k, letter) in WORD.iter().enumerate() {
                 for (c, _) in LOGO[*letter][row].iter().enumerate().filter(|(_, b)| **b == b'#') {
                     block(x0 + (k as i32 * PITCH + c as i32) * bw, top + row as i32 * bh);
@@ -221,14 +228,15 @@ impl Pond {
         let jump = t % 3.6 > 3.45;
         let pose = match scene {
             Scene::Duck => (idle.head, idle.blink, idle.tail),
-            Scene::Logo => (if jump { (t / 3.6) as i32 % 5 } else { -1 }, t % 1. < 0.5, 0),
+            Scene::Clean => (0, false, 0),
+            Scene::Logo | Scene::Corner => (if jump { (t / 3.6) as i32 % 5 } else { -1 }, t % 1. < 0.5, 0),
         };
         let now = Some((*col, shift, scene, pose));
         let all = new_sky || now != self.last;
         self.last = now;
-        if scene == Scene::Logo {
+        if scene != Scene::Duck {
             if all {
-                self.logo(t, col, shift);
+                self.plain(t, col, shift, scene);
             }
             return;
         }
@@ -294,7 +302,7 @@ impl Pond {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Accent;
+    use crate::model::{ACCENTS, Accent, SCENES};
     const W: usize = 430;
     const H: usize = 180;
     /// A fingerprint of 400 frames. Speeding up the drawing must not change a single dot.
@@ -311,7 +319,7 @@ mod tests {
     }
     #[test]
     fn unchanged_rows_really_are_unchanged() {
-        for scene in [Scene::Duck, Scene::Logo] {
+        for (_, scene) in SCENES {
             let mut p = Pond::new(W, H);
             let mut screen = vec![0; W * H];
             let mut skipped = 0;
@@ -373,10 +381,29 @@ mod tests {
     fn any_size_colour_and_shift_works() {
         for (w, h) in [(1, 1), (40, 300), (217, 91)] {
             let mut p = Pond::new(w, h);
-            for (i, a) in [Accent::Green, Accent::Amber, Accent::Ice, Accent::Mono].into_iter().enumerate() {
-                for scene in [Scene::Duck, Scene::Logo] {
+            for (i, (_, a)) in ACCENTS.into_iter().enumerate() {
+                for (_, scene) in SCENES {
                     p.frame(9999. + i as f32, &a.pond(), (3 - 3 * i as i32, i as i32 - 2), scene);
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod pictures {
+    use super::*;
+    use crate::model::{ACCENTS, SCENES};
+    /// Writes every scene in every colour as raw dots.  cargo test pictures -- --ignored   (folder in DUCKDOCK_PICTURES)
+    #[test]
+    #[ignore]
+    fn save() {
+        let dir = std::path::PathBuf::from(std::env::var_os("DUCKDOCK_PICTURES").expect("DUCKDOCK_PICTURES"));
+        for (_, a) in ACCENTS {
+            for (_, s) in SCENES {
+                let mut p = Pond::new(860, 360);
+                p.frame(4., &a.pond(), (0, 0), s);
+                std::fs::write(dir.join(format!("{a:?}-{s:?}.raw")), p.px.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).unwrap();
             }
         }
     }

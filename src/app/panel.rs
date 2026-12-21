@@ -69,6 +69,7 @@ impl App {
             usage: &|id| self.host.usage(id),
             own: self.host.own_usage(),
             update: &self.update_status,
+            step: self.update_step,
         };
         let mut d = settings::draw(&info, &p.page, p.scale, &mut self.fonts);
         if p.page.scroll > d.max_scroll {
@@ -307,6 +308,9 @@ impl App {
             }
             Act::Reload => self.load_plugins(),
             Act::CheckUpdates => self.check_updates(true),
+            Act::Update => self.install_update(),
+            Act::Restart => self.restart(),
+            Act::Busy => {}
         }
         self.panel_paint();
         false

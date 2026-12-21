@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 – 2026-12-21
+
+- Pink look
+- Two more wallpapers: a small logo at the bottom left, and a clean one without anything
+- Six clock styles: click the clock to change it
+- Settings open with a click on the duck in the tray, or by starting DUCKDOCK again
+- Update and restart straight from Settings
+- The update note looks for a free place instead of covering a fence
+- Plugin costs show the share of the whole processor, not of one core
+- New installs start with Windows, and a welcome note lets you turn that off
+- The first start sorts about 500 popular games and programs by name, with new tabs for web, chat, dev and art
+- Moving the program's folder no longer breaks starting with Windows
+
 ## 0.3.1 – 2026-12-20
 
 - Ready for a public repository: a licence, a screenshot, and a form for bug reports

@@ -19,21 +19,22 @@ READ_ME = """DUCKDOCK {v}
 1. Rozpakuj ten folder gdziekolwiek, np. do Dokumentów. Nie musisz niczego instalować.
 2. Uruchom duckdock.exe. Jeśli Windows pokaże „System Windows ochronił ten komputer”,
    kliknij „Więcej informacji”, a potem „Uruchom mimo to”.
-3. Ramki z ikonami pojawią się na pulpicie. Menu jest pod ikoną kaczki przy zegarze,
-   a ustawienia w „Settings…”.
+3. Ramki z ikonami pojawią się na pulpicie. Kliknij kaczkę przy zegarze, żeby otworzyć
+   ustawienia (albo uruchom duckdock.exe jeszcze raz). Prawy przycisk otwiera menu.
 4. Wtyczki (zegar, pogoda, dyski, telemetria, wyszukiwarka) włączasz w Settings → Plugins.
    Pogoda: kliknij ją, wpisz swoje miasto w pierwszej linii pliku i zapisz.
-5. Żeby startował z Windowsem: Settings → Behaviour → „Start with Windows”.
+5. Program startuje razem z Windowsem. Wyłączysz to w Settings → Behaviour → „Start with Windows”.
+   Kliknięcie zegara zmienia jego styl.
 
 Wyłączanie: prawy przycisk na kaczce → Quit. Twoje zwykłe ikony wracają na pulpit.
-Ustawienia są w %APPDATA%\\DUCKDOCK. Folder z programem można potem przenieść,
-ale wtedy włącz jeszcze raz „Start with Windows”.
+Ustawienia są w %APPDATA%\\DUCKDOCK. Folder z programem można potem przenieść:
+wystarczy raz uruchomić go z nowego miejsca.
 
 ---
 
 1. Unzip this folder anywhere. Nothing to install.
 2. Start duckdock.exe. If Windows says it protected your PC: "More info", then "Run anyway".
-3. The menu is under the duck in the tray. Plugins are turned on in Settings → Plugins.
+3. Click the duck in the tray for settings. It starts with Windows; Settings can turn that off. Plugins are turned on in Settings → Plugins.
 """
 
 def run(cmd, cwd):

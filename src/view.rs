@@ -65,6 +65,12 @@ enum Big {
     Pixel(f32),
     /// Built from `#`: characters across and down for every block of a digit.
     Ascii(i32, i32),
+    /// Filled blocks this many pixels wide.
+    Block(i32),
+}
+/// Height of a filled block.
+fn block_h(n: i32) -> i32 {
+    n * 6 / 5
 }
 /// Characters that can be built from `#`, five blocks high.
 const BLOCKS: [(char, [&str; 5]); 15] = [
@@ -104,6 +110,10 @@ fn big_size(f: &Fence, w: i32, h: i32, s: f32, fonts: &mut Fonts) -> Big {
     let cw = fonts.width("#", 180. * s) as f32 / 10.;
     let cols = big.iter().map(|t| blocks(t).map(|b| b.iter().map(|g| g[0].len() as i32 + 1).sum::<i32>() - 1)).collect::<Option<Vec<_>>>();
     if let Some(cols) = cols.and_then(|c| c.into_iter().max()) {
+        if rows.iter().any(|r| r.big && ["solid", "dots"].contains(&r.digits.as_str())) {
+            let n = (1..400).take_while(|n| cols * n <= room_w && big_h(Big::Block(*n), s) <= room_h).last();
+            return n.filter(|n| *n >= 3).map_or(Big::Pixel(32. * s), Big::Block);
+        }
         let shape = |n: i32| Big::Ascii(n, (n as f32 * 0.6).round() as i32);
         let fits = |n: i32| (cols * n) as f32 * cw <= room_w as f32 && big_h(shape(n), s) <= room_h;
         if let Some(n) = (3..60).take_while(|n| fits(*n)).last() {
@@ -119,6 +129,7 @@ fn big_size(f: &Fence, w: i32, h: i32, s: f32, fonts: &mut Fonts) -> Big {
 fn big_h(b: Big, s: f32) -> i32 {
     match b {
         Big::Pixel(size) => (size * 1.03).round() as i32,
+        Big::Block(n) => 5 * block_h(n) + px(10., s),
         Big::Ascii(_, m) => px(5. * m as f32 * ASCII_LINE + 10., s),
     }
 }
@@ -379,13 +390,31 @@ pub fn paint<'a>(
                             let text = fonts.fit(&row.text, size, r.w - p(20.));
                             c.text(fonts, r.x + p(11.), r.y, &text, size, ink);
                         }
+                        Big::Block(n) => {
+                            let (nh, dots) = (block_h(n), row.digits == "dots");
+                            let edge = if dots { (n / 10).max(1) } else { 0 };
+                            let glyphs = blocks(&row.text).unwrap_or_default();
+                            let across: usize = glyphs.iter().map(|g| g[0].len() + 1).sum();
+                            for k in 0..5 {
+                                let line = glyphs.iter().flat_map(|g| g[k as usize].bytes().chain([b'.']));
+                                for (x, b) in line.enumerate().take(across.saturating_sub(1)) {
+                                    let dot = Rect::new(r.x + p(12.) + x as i32 * n + edge, r.y + p(5.) + k * nh + edge, n - 2 * edge, nh - 2 * edge);
+                                    if b == b'#' {
+                                        c.fill(dot, ink, 255);
+                                    } else if dots {
+                                        c.fill(dot, th.lit, 255); // unlit
+                                    }
+                                }
+                            }
+                        }
                         Big::Ascii(across, down) => {
                             let glyphs = blocks(&row.text).unwrap_or_default();
                             for k in 0..5 * down {
                                 let line: String = glyphs
                                     .iter()
-                                    .flat_map(|g| g[(k / down) as usize].chars().chain(['.']))
-                                    .flat_map(|b| std::iter::repeat_n(if b == '#' { '#' } else { ' ' }, across as usize))
+                                    .zip(row.text.chars())
+                                    .flat_map(|(g, own)| g[(k / down) as usize].chars().chain(['.']).map(move |b| (b, own)))
+                                    .flat_map(|(b, own)| std::iter::repeat_n(if b != '#' { ' ' } else if row.digits == "self" { own } else { '#' }, across as usize))
                                     .collect();
                                 c.text(fonts, r.x + p(12.), r.y + p(2. + k as f32 * ASCII_LINE), line.trim_end(), 18. * s, ink);
                             }
@@ -529,6 +558,14 @@ mod tests {
         assert!(matches!((size(640, 260), size(1200, 500)), (Big::Ascii(a, _), Big::Ascii(b, _)) if a > 3 && b > a));
         for t in ["00:00", "12 59 PM", "07:38 AM", "24 46"] {
             assert!(blocks(t).unwrap().iter().all(|g| g.iter().all(|r| r.len() == g[0].len())));
+        }
+        for (look, w, h) in [("solid", 319, 143), ("dots", 900, 400), ("solid", 60, 60)] {
+            let rows = serde_json::from_str(&format!(r#"[{{"text":"18:28","big":true,"digits":"{look}"}},{{"text":"SUN"}}]"#)).unwrap();
+            let f = Fence { tabs: vec![Tab { plugin: Some("p".into()), rows, ..Tab::new("p") }], ..Default::default() };
+            assert_eq!(matches!(big_size(&f, w, h - 36, 1., &mut fonts), Big::Block(_)), w > 100);
+            let m = Metrics { s: 1., icon: 48., alpha: 235 };
+            assert!(w < 100 || layout(&f, w, h, 0, m, &mut fonts).max_scroll() == 0);
+            paint(&f, (w, h), &Look::default(), m, &crate::model::Accent::Pink.theme(), &mut fonts, |_| None);
         }
         assert!(blocks("12h").is_none()); // drawn with the pixel font instead
         let m = Metrics { s: 1., icon: 48., alpha: 235 };

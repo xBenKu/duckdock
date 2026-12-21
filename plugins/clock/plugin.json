@@ -1,6 +1,6 @@
 {
   "name": "Clock",
-  "description": "Time and date in large digits.",
+  "description": "Time and date. Click it for another of six styles.",
   "run": [
     "clock.exe"
   ],

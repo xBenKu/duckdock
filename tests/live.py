@@ -109,8 +109,27 @@ bad = 0
 def check(name, ok):
     global bad; bad += not ok; print('ok  ' if ok else 'FAIL', name, flush=True)
 
-p = start()
+def note_row(k):
+    '''Click a row of the note.'''
+    n = notes()[0]; x, y, _, _ = rect(n); at(x + 60, y + 35 + 4 + 22 * k + 11); u.SendMessageW(n, 0x201, 0, 0); u.SendMessageW(n, 0x202, 0, 0)
+def note_is_clear():
+    n = notes()[0]; x, y, w, hh = rect(n)
+    return all(x >= a + c or a >= x + w or y >= b + d or b >= y + hh for h in fences() if h != n for a, b, c, d in [rect(h)])
+def no_autostart():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE) as k:
+        try: winreg.DeleteValue(k, 'DUCKDOCK test')
+        except FileNotFoundError: pass
+def again():
+    '''After a restart by itself: the new process, once its fences are there.'''
+    p.wait(10); until(lambda: main() and len(fences()) > 2, 15); time.sleep(1)
+    pid = W.DWORD(); u.GetWindowThreadProcessId(W.HWND(main()), C.byref(pid)); return pid.value
+
+no_autostart(); p = start()
 try:
+    check('first start turns on starting with Windows', autostart()); check('and says hello', until(lambda: len(notes()) == 1, 3)); shot(notes()[0], '0-welcome'); check('without covering a fence', note_is_clear())
+    note_row(3); check('the note opens settings', until(lambda: bool(panel()), 3)); u.SendMessageW(panel(), 0x100, 27, 0); check('and closes', not notes() and not panel())
+    subprocess.run([EXE], env=env); check('starting it again opens settings', until(lambda: bool(panel()), 3)); u.SendMessageW(panel(), 0x100, 27, 0)
     total = sum(len(t.get('items', [])) for f in state()['fences'] for t in f['tabs'])
     f, _, _ = find('audio'); h = win(f)
     drag(h, (f['x'] + 300, f['y'] + 15), (f['x'] + 1100, f['y'] + 415))
@@ -194,7 +213,7 @@ try:
     drag(h, (f['x'] + f['w'] - 4, f['y'] + f['h'] - 4), (f['x'] + f['w'] + 2, f['y'] + f['h'] + 2)); f = find('audio')[0]
     check('then only the grid counts', (f['x'] + f['w']) % 16 == 0 and (f['y'] + f['h']) % 16 == 0)
     press(6); was = autostart(); press(6 + 7 + 5); now = autostart(); press(6 + 7 + 5)
-    check('start with Windows on and off', not was and now and not autostart())
+    check('start with Windows off and on', was and not now and autostart())
     press(4); time.sleep(.1); shot(panel(), '4-rules'); n = len(state()['rules'])
     press(6 + 1); h2 = panel()
     for c in ', .żab, in:kum': u.SendMessageW(h2, 0x102, ord(c), 0)
@@ -281,19 +300,25 @@ try:
     feed = {'tag_name': 'v9.9.9', 'body': '## 9.9.9\n- **Ducks** can fly\n- Faster ponds\nnot listed', 'assets': [{'name': 'duckdock.exe', 'url': rel.as_uri(), 'size': rel.stat().st_size, 'digest': 'sha256:' + hashlib.sha256(rel.read_bytes()).hexdigest()}]}
     json.dump(feed, open(home + '/feed.json', 'w'))
     g = 5 * state()['grid']   # the grid adds five buttons above
+    f = find('docs')[0]; drag(win(f), (f['x'] + 200, f['y'] + 15), (area.right - f['w'] - 12 + 200, area.top + 12 + 15)); f = find('docs')[0]
+    check('a fence stands where notes usually go', f['x'] + f['w'] > area.right - 100 and f['y'] < area.top + 40)
     press_now(2); press_now(16 + g); check('update check finds the new version', until(lambda: find('update') is not None or bool(notes()), 10))
     check('and downloads it, checked', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15))
     n = notes(); shot(n[0], 'update-note') if n else None
     check('a note on the desktop says so', len(n) == 1 and not any(f.get('note') for f in state()['fences']))
-    x, y, w, hh = rect(n[0]); at(x + 60, y + 35 + 4 + 22 * 4 + 11); u.SendMessageW(n[0], 0x201, 0, 0); u.SendMessageW(n[0], 0x202, 0, 0)
+    check('the update note covers no fence', note_is_clear())
+    note_row(4)
     check('"later" closes it', until(lambda: not notes(), 3))
     press_now(2); press_now(15 + g); check('automatic updates can be turned off', state()['auto_update'] is False)
-    os.remove(pathlib.Path(home, 'duckdock.new.exe')); press_now(16 + g)
+    time.sleep(.1); shot(panel(), '7-restart'); press_now(16 + g); pid = again(); check('restart from settings', pid not in (0, p.pid) and not panel())
+    os.remove(pathlib.Path(home, 'duckdock.new.exe')); at(5, 1300); u.SendMessageW(main(), 0x800A, 0, 0); press_now(2); press_now(16 + g)
     check('then it only tells about the update', until(lambda: bool(notes()), 10) and not pathlib.Path(home, 'duckdock.new.exe').exists())
-    press_now(0); p.kill(); time.sleep(1); t = (probe / 'beat').read_text(); time.sleep(.5)
+    shot(panel(), '7b-update'); old = pid; press_now(16 + g); check('update and restart in one click', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15) and until(lambda: again() not in (0, old), 15))
+    check('no welcome after that', not notes()); subprocess.run(['taskkill', '/f', '/pid', str(again())], capture_output=True); time.sleep(1); t = (probe / 'beat').read_text(); time.sleep(.5)
     check('a killed app takes its plugins along', t == (probe / 'beat').read_text())
 finally:
     if main(): u.PostMessageW(main(), 0x10, 0, 0)
     try: p.wait(5)
     except subprocess.TimeoutExpired: p.kill()
+    no_autostart()
 sys.exit(bad)

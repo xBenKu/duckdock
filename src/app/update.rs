@@ -71,12 +71,19 @@ impl App {
             return; // already told once
         }
         self.update_status = "Checking…".into();
+        self.update_step = Step::Busy;
         let ask = Ask { download: self.st.auto_update, manual, skip: self.st.skip_version.clone(), plugins: self.plugin_programs() };
         let _ = self.updates.send(ask);
         self.panel_paint();
     }
     pub(super) fn update_news(&mut self) {
         while let Ok(f) = self.found.try_recv() {
+            self.update_step = match &f {
+                Found::Available(_) => Step::Install,
+                Found::Ready(_) => Step::Restart,
+                _ => Step::Check,
+            };
+            let restart = std::mem::take(&mut self.restart_when_ready);
             match f {
                 Found::Nothing { manual } => {
                     self.update_status = "Up to date.".into();
@@ -102,6 +109,9 @@ impl App {
                     self.update_status = format!("Update {} ready.", r.version);
                     self.st.notes = r.notes.clone();
                     self.save();
+                    if restart {
+                        return self.restart();
+                    }
                     let mut rows = vec![head("// UPDATE READY", &format!("v{}", r.version))];
                     rows.extend(r.notes.iter().map(|n| row(&format!("+ {n}"), "", None)));
                     rows.extend([row("> restart now", "accent", Some("restart")), row("> later, on the next start", "muted", Some("close"))]);
@@ -124,12 +134,23 @@ impl App {
     }
     /// Shows a note, replacing an older one. Notes are fences that are never saved.
     fn note(&mut self, rows: Vec<Row>) {
+        self.show_note(rows, false);
+    }
+    fn show_note(&mut self, rows: Vec<Row>, welcome: bool) {
         self.st.fences.retain(|f| !f.note);
-        let Some(s) = self.screens.iter().find(|s| s.primary).or(self.screens.first()).copied() else { return };
-        let (w, h) = (view::px(WIDTH as f32, s.scale), view::px(52. + 22. * rows.len() as f32, s.scale));
-        let (x, y) = (s.work.0 + s.work.2 - w - view::px(12., s.scale), s.work.1 + view::px(12., s.scale));
+        // Where the fences really are; the note that was just dropped does not count.
+        let taken: Vec<_> = self.wins.iter().filter(|w| self.st.fences.iter().any(|f| f.id == w.id)).map(|w| w.r).collect();
+        let mut screens: Vec<Screen> = self.screens.clone();
+        screens.sort_by_key(|s| !s.primary);
+        // The first screen with room, otherwise the one where it covers the least.
+        let spots = screens.iter().map(|s| {
+            let size = (view::px(WIDTH as f32, s.scale), view::px(52. + 22. * rows.len() as f32, s.scale));
+            (free_spot(&taken, s.work, size, view::px(12., s.scale)), size)
+        });
+        let Some(((x, y, _), (w, h))) = spots.min_by_key(|(spot, _)| spot.2) else { return };
         let id = self.st.next_id();
-        let tab = Tab { plugin: Some(NOTE.into()), rows, ..Tab::new("update") };
+        let name = if welcome { "welcome" } else { "update" };
+        let tab = Tab { plugin: Some(NOTE.into()), rows, ..Tab::new(name) };
         self.st.fences.push(Fence { id, x, y, w, h, note: true, tabs: vec![tab], ..Default::default() });
         self.sync();
         if let Some(k) = self.wins.iter().position(|w| w.id == id) {
@@ -143,7 +164,7 @@ impl App {
     pub(super) fn note_click(&mut self, id: u32, what: &str) {
         match what {
             "install" => {
-                let _ = self.updates.send(Ask { download: true, manual: true, skip: String::new(), plugins: self.plugin_programs() });
+                self.fetch();
                 if let Some(t) = self.st.fence(id).map(|f| f.tab_mut()) {
                     t.rows.truncate(1);
                     t.rows.push(row("Downloading…", "muted", None));
@@ -155,13 +176,49 @@ impl App {
                 self.save();
             }
             "restart" => return self.restart(),
+            // The window cannot be made while the app is in use here.
+            "settings" => unsafe {
+                let _ = PostMessageW(Some(self.main), WM_SETTINGS, WPARAM(0), LPARAM(0));
+            },
+            "stay" => shell::set_autostart(false),
             _ => {}
         }
         self.st.fences.retain(|f| f.id != id);
         self.sync();
     }
+    fn fetch(&mut self) {
+        self.update_step = Step::Busy;
+        self.update_status = "Downloading…".into();
+        let _ = self.updates.send(Ask { download: true, manual: true, skip: String::new(), plugins: self.plugin_programs() });
+        self.panel_paint();
+    }
+    /// The button in Settings: download if needed, then restart into the new version.
+    pub(super) fn install_update(&mut self) {
+        match self.update_step {
+            Step::Restart => self.restart(),
+            Step::Install => {
+                self.restart_when_ready = true;
+                self.fetch();
+            }
+            _ => {}
+        }
+    }
+    /// The first start: where the settings are, and that it starts with Windows.
+    pub(super) fn welcome(&mut self) {
+        let auto = shell::autostart();
+        let mut rows = vec![head("// WELCOME", &format!("v{VERSION}")), row("Settings: click the duck next to the clock.", "", None)];
+        if auto {
+            rows.push(row("DUCKDOCK now starts with Windows.", "", None));
+        }
+        rows.push(row("> open settings", "accent", Some("settings")));
+        if auto {
+            rows.push(row("> don't start with Windows", "muted", Some("stay")));
+        }
+        rows.push(row("> ok", "accent", Some("close")));
+        self.show_note(rows, true);
+    }
     /// Starts the new version, which waits until this one has ended.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         let Ok(exe) = std::env::current_exe() else { return };
         if std::process::Command::new(exe).args(["--after", &std::process::id().to_string()]).spawn().is_ok() {
             unsafe {

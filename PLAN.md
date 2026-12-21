@@ -17,7 +17,7 @@ A desktop organizer for Windows 11, written from scratch, in the spirit of Stard
 - Groups: every fence is in one, "Default" at first. A group has its own colour and can fade or disappear while not pointed at.
 - Files can be dragged between fences, portals, Explorer and other programs.
 - Plugins: extras that stay outside the main program.
-- Icon styles: original, pixel, phosphor. Accent: green, amber, ice, black and white.
+- Icon styles: original, pixel, phosphor. Accent: green, amber, ice, pink, black and white.
 - Wallpaper on every monitor: animated, still, or off. Two pictures: the plain sky with a small DUCKDOCK logo, or the duck on a pond. The sky drifts and the water ripples; the duck stays in place and breathes, blinks and flicks its tail. The sky is the dither of the KAWAIKAWA terminal wallpaper on true black, with scanlines. The picture shifts by one dot a minute against OLED burn-in. It pauses on a monitor that is covered by a full-screen window.
 
 - Updates itself from GitHub releases, with a note on the desktop. Can be turned off.
@@ -165,7 +165,7 @@ Taken from the live site:
 
 ## FEEDBACK
 
-* Pink theme
-* auto windows start as default
-* autosorting on start is cool - think about more programs auto sorted at start some kind of list of most popular programs games and things out there as json only used at first start
+* [done] Pink theme
+* [done] auto windows start as default
+* [done] autosorting on start is cool - think about more programs auto sorted at start some kind of list of most popular programs games and things out there as json only used at first start
 * 

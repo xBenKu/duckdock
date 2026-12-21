@@ -36,6 +36,8 @@ pub struct Row {
     pub fill: String,
     /// Large digits, such as a clock. They grow with the fence.
     pub big: bool,
+    /// What large digits are made of: "" for `#`, "self", "solid" or "dots".
+    pub digits: String,
     /// Less space between lines, for pictures made of characters.
     pub tight: bool,
     /// Makes the row a text box. The value is the hint shown while it is empty.
@@ -99,7 +101,7 @@ pub enum News {
     Rows(Vec<Row>),
     Ended,
 }
-/// How much a program uses: percent of one processor core, averaged over half a minute, and memory.
+/// How much a program uses: percent of the whole processor, averaged over half a minute, and memory.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Usage {
     pub cpu: f32,
@@ -107,14 +109,18 @@ pub struct Usage {
 }
 impl Usage {
     pub fn word(self) -> &'static str {
-        if self.cpu >= 10. || self.mb >= 300. {
+        if self.cpu >= 3. || self.mb >= 300. {
             "heavy"
-        } else if self.cpu >= 2. || self.mb >= 60. {
+        } else if self.cpu >= 0.5 || self.mb >= 60. {
             "medium"
         } else {
             "light"
         }
     }
+}
+/// How many programs can run at the same moment: Task Manager counts its percentages of all of them.
+fn threads() -> f32 {
+    std::thread::available_parallelism().map_or(1., |n| n.get() as f32)
 }
 #[derive(Default)]
 struct Meter {
@@ -140,7 +146,7 @@ impl Meter {
         let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
         let size = size_of_val(&m) as u32;
         unsafe { GetProcessMemoryInfo(process, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size) }.ok()?;
-        Some(Usage { cpu: (b.1 - a.1) as f32 / (b.0 - a.0) as f32 * 100., mb: m.PrivateUsage as f32 / 1048576. })
+        Some(Usage { cpu: (b.1 - a.1) as f32 / (b.0 - a.0) as f32 * 100. / threads(), mb: m.PrivateUsage as f32 / 1048576. })
     }
 }
 struct Running {
@@ -301,8 +307,8 @@ mod tests {
         while t.elapsed() < Duration::from_millis(300) {}
         m.sample(me);
         let u = m.usage(me).unwrap();
-        assert!(u.cpu > 60. && u.mb > 0.5, "{u:?}"); // other tests may run beside it
-        assert_eq!(u.word(), "heavy");
+        assert!(u.cpu * threads() > 60. && u.cpu <= 101. && u.mb > 0.5, "{u:?}"); // other tests may run beside it
+        assert_eq!(Usage { cpu: 100. / 32., mb: 1. }.word(), "heavy"); // one busy core of 32
         assert_eq!((Usage { cpu: 0.1, mb: 110. }.word(), Usage { cpu: 0.2, mb: 20. }.word()), ("medium", "light"));
     }
     #[test]

@@ -13,6 +13,7 @@ mockups/
 
 # Your own settings for a plugin
 plugins/weather/city.txt
+plugins/clock/style.txt
 .release-notes.md
 
 # Packages made by hand to send to someone

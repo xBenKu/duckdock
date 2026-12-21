@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! DUCKDOCK: a desktop organizer.
 //!
-//!   duckdock          start
+//!   duckdock          start, or open the settings if it runs already
 //!   duckdock --quit   ask the running copy to quit
 //!   duckdock --check-update DIR   look on GitHub, download into DIR, write DIR\update.txt
 //!   duckdock --after PID   start once that copy has ended (used to restart after an update)
@@ -68,7 +68,14 @@ fn main() -> Result<()> {
     }
     let _one = unsafe { CreateMutexW(None, false, app::ONLY_ONE)? };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(()); // already running
+        // Already running: starting it again opens the settings.
+        unsafe {
+            if let Ok(h) = FindWindowW(app::MAIN_CLASS, None) {
+                let _ = AllowSetForegroundWindow(u32::MAX);
+                let _ = PostMessageW(Some(h), app::WM_SETTINGS, WPARAM(0), LPARAM(0));
+            }
+        }
+        return Ok(());
     }
     // A separate process, so it still works if this one is killed.
     if let Err(e) = std::process::Command::new(exe).args(["--guard", &std::process::id().to_string()]).spawn() {

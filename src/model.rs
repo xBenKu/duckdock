@@ -18,6 +18,7 @@ pub enum Accent {
     Green,
     Amber,
     Ice,
+    Pink,
     /// Black and white.
     Mono,
 }
@@ -34,8 +35,15 @@ pub enum Wallpaper {
 #[serde(rename_all = "lowercase")]
 pub enum Scene {
     Duck,
+    /// The sky with the logo in the middle.
     Logo,
+    /// The sky with a small logo at the bottom left.
+    Corner,
+    /// Only the sky.
+    Clean,
 }
+pub const SCENES: [(&str, Scene); 4] = [("Duck on a pond", Scene::Duck), ("Logo", Scene::Logo), ("Small logo", Scene::Corner), ("Clean", Scene::Clean)];
+pub const ACCENTS: [(&str, Accent); 5] = [("Green", Accent::Green), ("Amber", Accent::Amber), ("Ice", Accent::Ice), ("Pink", Accent::Pink), ("Black & white", Accent::Mono)];
 
 const WARN: Rgb = [232, 210, 122];
 
@@ -58,7 +66,7 @@ pub const SWATCHES: [Rgb; 8] =
 impl Theme {
     /// The whole look from a single bright colour.
     pub fn from(c: Rgb) -> Self {
-        for a in [Accent::Green, Accent::Amber, Accent::Ice, Accent::Mono] {
+        for (_, a) in ACCENTS {
             if a.theme().green == c {
                 return a.theme();
             }
@@ -149,6 +157,18 @@ impl Accent {
                 warn: WARN,
                 ramp: [[12, 36, 48], [34, 82, 102], [78, 156, 186], [155, 231, 255], [224, 248, 255]],
             },
+            Accent::Pink => Theme {
+                green: [255, 160, 214],
+                line: [128, 62, 102],
+                title: [255, 206, 234],
+                panel: [23, 11, 18],
+                lit: [62, 26, 48],
+                dim: [80, 40, 64],
+                text: [224, 198, 212],
+                muted: [172, 130, 153],
+                warn: WARN,
+                ramp: [[48, 16, 36], [108, 46, 82], [190, 96, 150], [255, 160, 214], [255, 230, 244]],
+            },
             Accent::Mono => Theme {
                 green: [240, 240, 240],
                 line: [100, 100, 100],
@@ -169,6 +189,7 @@ impl Accent {
             Accent::Green => Colors { bg, far: [14, 34, 22], wave: [27, 64, 41], duck: [98, 176, 118], shade: [52, 102, 66] },
             Accent::Amber => Colors { bg, far: [38, 27, 11], wave: [70, 51, 21], duck: [190, 143, 66], shade: [108, 80, 35] },
             Accent::Ice => Colors { bg, far: [12, 30, 38], wave: [23, 57, 72], duck: [86, 160, 188], shade: [46, 92, 110] },
+            Accent::Pink => Colors { bg, far: [38, 15, 29], wave: [72, 31, 56], duck: [192, 104, 155], shade: [110, 57, 88] },
             Accent::Mono => Colors { bg, far: [28, 28, 28], wave: [54, 54, 54], duck: [160, 160, 160], shade: [90, 90, 90] },
         }
     }
@@ -265,6 +286,28 @@ pub struct Item {
     pub ext: String,
     /// Shortcut target or link address, lower case.
     pub target: String,
+}
+
+/// Popular programs and games, used once: to sort the desktop on the first start.
+struct Known(Vec<(String, bool, String)>);
+impl Known {
+    fn load() -> Self {
+        let all: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(include_str!("../assets/programs.json")).expect("bundled list");
+        Self(all.iter().flat_map(|(tab, names)| names.iter().map(move |n| (Self::plain(n), n.starts_with('='), tab.clone()))).collect())
+    }
+    /// " only small words " with a space around each, so whole words can be compared.
+    fn plain(s: &str) -> String {
+        let s: String = s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+        format!(" {} ", s.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+    /// The longest name found wins: "Minecraft Launcher" over "Minecraft". `=` in the list means the whole name.
+    fn tab(&self, i: &Item) -> Option<&str> {
+        if !["lnk", "url", "exe", "appref-ms"].contains(&i.ext.as_str()) {
+            return None;
+        }
+        let name = Self::plain(&i.name);
+        self.0.iter().filter(|(n, whole, _)| if *whole { *n == name } else { name.contains(n) }).max_by_key(|(n, ..)| n.len()).map(|(.., t)| t.as_str())
+    }
 }
 
 /// Any listed word that matches sends the item to `tab`.
@@ -381,6 +424,10 @@ impl Default for State {
                 r("work", "chatgpt|gemini|ollama|element|spark|obsidian|nextcloud|docker|claude", "", ""),
                 r("video", "davinci|topaz|vlc|stremio", "mp4|mkv|mov", "blackmagic"),
                 r("docs", "", "pdf|docx|doc|txt|md|xlsx|pptx|folder", ""),
+                r("web", "google chrome|firefox|microsoft edge|opera|brave|vivaldi", "", ""),
+                r("chat", "discord|whatsapp|messenger|telegram|signal|slack|teams|zoom", "", ""),
+                r("dev", "visual studio|notepad++|github|putty|terminal", "", "\\jetbrains\\"),
+                r("art", "photoshop|illustrator|lightroom|affinity|gimp|krita|inkscape|figma|blender", "", ""),
             ],
             fallback: "tools".into(),
         }
@@ -512,8 +559,10 @@ impl State {
         let gap = px(12);
         let groups: [(&[&[&str]], bool); 2] = [
             (&[&["games", "launchers"], &["audio"], &["fpv"], &["video"]], false),
-            (&[&["work"], &["cad", "tools"], &["docs"]], true),
+            (&[&["work", "dev"], &["web", "chat"], &["cad", "art", "tools"], &["docs"]], true),
         ];
+        let known = Known::load();
+        let tab_of: Vec<String> = items.iter().map(|i| known.tab(i).unwrap_or(self.target_tab(i)).to_string()).collect();
         self.fences.clear();
         for (column, right) in groups {
             let w = if right { (sw * 29 / 100).min(px(700)) } else { (sw * 37 / 100).min(px(900)) };
@@ -524,7 +573,7 @@ impl State {
                     .map(|n| Tab {
                         name: n.to_string(),
                         list: *n == "docs",
-                        items: items.iter().filter(|i| self.target_tab(i) == *n).map(|i| i.path.clone()).collect(),
+                        items: items.iter().zip(&tab_of).filter(|(_, t)| t == n).map(|(i, _)| i.path.clone()).collect(),
                         ..Default::default()
                     })
                     .filter(|t| !t.items.is_empty())
@@ -727,6 +776,33 @@ pub struct Near {
 }
 type Box4 = (i32, i32, i32, i32);
 
+/// Where a note goes: the free place closest to the top right that covers no fence.
+/// Returns how much of the fences it covers as well, which is 0 unless the screen is full.
+pub fn free_spot(taken: &[Box4], (ox, oy, sw, sh): Box4, (w, h): (i32, i32), gap: i32) -> (i32, i32, i64) {
+    // Any free place can be slid up and to the right until it touches something, so only those are tried.
+    let (right, bottom) = (ox + sw - gap - w, oy + sh - gap - h);
+    let mut xs: Vec<i32> = taken.iter().map(|t| t.0 - gap - w).chain([right]).filter(|x| *x >= ox + gap && *x <= right).collect();
+    let mut ys: Vec<i32> = taken.iter().map(|t| t.1 + t.3 + gap).chain([oy + gap]).filter(|y| *y >= oy && *y <= bottom).collect();
+    xs.sort_by_key(|x| -x);
+    ys.sort();
+    let covers = |x: i32, y: i32| -> i64 {
+        let side = |a: i32, al: i32, b: i32, bl: i32| ((a + al).min(b + bl + gap) - a.max(b - gap)).max(0) as i64;
+        taken.iter().map(|t| side(x, w, t.0, t.2) * side(y, h, t.1, t.3)).sum()
+    };
+    let all = xs.iter().flat_map(|x| ys.iter().map(move |y| (*x, *y)));
+    let mut best = (right, oy + gap, covers(right, oy + gap));
+    for (x, y) in all {
+        let c = covers(x, y);
+        if c < best.2 {
+            best = (x, y, c);
+        }
+        if best.2 == 0 {
+            break;
+        }
+    }
+    best
+}
+
 /// Snap a moving fence to the screen edges and to other fences, separately for x and y.
 pub fn snap((x, y, w, h): Box4, others: &[Box4], screens: &[Box4], gap: i32) -> (Option<Near>, Option<Near>) {
     let side = |v: i32, size: i32, from: i32, to: i32, flip: bool| {
@@ -893,6 +969,42 @@ mod tests {
         assert_eq!(t, ["games", "launchers", "audio", "docs", "tools"]);
     }
     #[test]
+    fn popular_programs_are_known_on_the_first_start() {
+        let k = Known::load();
+        let tab = |n: &str| k.tab(&item(n, "lnk", "")).map(String::from);
+        for (n, t) in [
+            ("Google Chrome", "web"),
+            ("Visual Studio Code", "dev"),
+            ("Notepad++", "dev"),
+            ("Counter-Strike 2", "games"),
+            ("Tom Clancy's Rainbow Six® Siege", "games"),
+            ("Minecraft Launcher", "launchers"),
+            ("Minecraft", "games"),
+            ("Rust", "games"),
+            ("Adobe Photoshop 2026", "art"),
+            ("7-Zip File Manager", "tools"),
+            ("Baldur's Gate 3", "games"),
+            ("Discord", "chat"),
+        ] {
+            assert_eq!(tab(n).as_deref(), Some(t), "{n}");
+        }
+        // Parts of words and documents do not count.
+        assert!(tab("Rust Book").is_none() && tab("Steamboat").is_none() && k.tab(&item("Discord notes", "pdf", "")).is_none());
+        let mut names: Vec<_> = k.0.iter().map(|e| &e.0).collect();
+        let n = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), n, "a name is listed twice");
+        // Every tab of the list has a place on the desktop.
+        let tabs: HashSet<_> = k.0.iter().map(|e| e.2.clone()).collect();
+        let it: Vec<_> = tabs.iter().map(|t| item(k.0.iter().find(|e| e.2 == *t).unwrap().0.trim(), "lnk", "")).collect();
+        let mut s = State::default();
+        s.first_layout(&it, (0, 0, 3440, 1400), 1.);
+        for t in tabs {
+            assert_eq!(s.fences.iter().flat_map(|f| &f.tabs).find(|x| x.name == t).map(|x| x.items.len()), Some(1), "{t}");
+        }
+    }
+    #[test]
     fn first_layout_places_every_item_once_and_on_screen() {
         let (mut s, it) = (State::default(), items());
         s.first_layout(&it, (0, 0, 1600, 300), 1.);
@@ -936,6 +1048,19 @@ mod tests {
         fs::write(&p, "{ broken").unwrap();
         assert_eq!(State::load(&p).unwrap().fences, s.fences);
         fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn notes_look_for_a_free_place() {
+        let (s, size) = ((0, 0, 1000, 800), (300, 150));
+        assert_eq!(free_spot(&[], s, size, 10), (690, 10, 0));
+        // under what stands in the corner, and next to a full column
+        assert_eq!(free_spot(&[(650, 10, 340, 200)], s, size, 10), (690, 220, 0));
+        assert_eq!(free_spot(&[(650, 10, 340, 700)], s, size, 10), (340, 10, 0));
+        // a gap that fits exactly between two fences
+        assert_eq!(free_spot(&[(0, 0, 1000, 300), (0, 470, 1000, 330)], s, size, 10), (690, 310, 0));
+        // no room at all: still on the screen, over as little as possible
+        let (x, y, c) = free_spot(&[(0, 0, 1000, 700)], s, size, 10);
+        assert!(c > 0 && x == 690 && y >= 0 && y + 150 <= 800);
     }
     #[test]
     fn snaps_to_edges_and_neighbours() {

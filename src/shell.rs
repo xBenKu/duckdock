@@ -255,6 +255,19 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// On the first start, start with Windows from now on. Later, follow the program if its folder was moved.
+pub fn keep_autostart(first: bool) {
+    let test = std::env::var_os("DUCKDOCK_HOME").is_some();
+    let Ok(exe) = std::env::current_exe() else { return };
+    // A copy opened straight from a ZIP will be gone tomorrow. Test builds leave the real entry alone.
+    if !test && (cfg!(debug_assertions) || exe.starts_with(std::env::temp_dir())) {
+        return;
+    }
+    if first || autostart() {
+        set_autostart(true);
+    }
+}
+
 /// Cheap check for "did the desktop change?".
 pub fn fingerprint() -> Option<Vec<std::ffi::OsString>> {
     let mut v = vec![];

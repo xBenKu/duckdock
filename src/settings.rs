@@ -52,6 +52,9 @@ pub enum Act {
     PluginFolder,
     Reload,
     CheckUpdates,
+    Update,
+    Restart,
+    Busy,
     Group(u32),
     NewGroup,
     RemoveGroup(u32),
@@ -62,6 +65,14 @@ pub enum Act {
     Faded(u32),
     Assign(u32, u32),
     RollGroup(u32, bool),
+}
+/// What the update button does next.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Check,
+    Busy,
+    Install,
+    Restart,
 }
 pub struct Info<'a> {
     pub st: &'a State,
@@ -75,6 +86,7 @@ pub struct Info<'a> {
     pub own: Option<Usage>,
     /// What the last update check found.
     pub update: &'a str,
+    pub step: Step,
 }
 #[derive(Clone)]
 pub struct Page {
@@ -190,7 +202,11 @@ impl Ui<'_> {
 }
 
 fn usage_text(v: Usage) -> String {
-    let cpu = if v.cpu < 0.05 { "<0.1".into() } else { format!("{:.1}", v.cpu) };
+    let cpu = match v.cpu {
+        c if c < 0.005 => "<0.01".into(),
+        c if c < 1. => format!("{c:.2}"),
+        c => format!("{c:.1}"),
+    };
     format!("{}: {cpu}% CPU, {:.0} MB", v.word(), v.mb)
 }
 
@@ -272,7 +288,7 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
             y += p(54.);
             let b = row(&mut u, y, "Accent");
             let mut x = ctl;
-            for (n, v) in [("Green", Accent::Green), ("Amber", Accent::Amber), ("Ice", Accent::Ice), ("Black & white", Accent::Mono)] {
+            for (n, v) in ACCENTS {
                 x = u.button(x, b, n, i.st.accent == v, Act::Accent(v));
             }
             y += p(54.);
@@ -287,7 +303,7 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
             y += p(54.);
             let b = row(&mut u, y, "Picture");
             let mut x = ctl;
-            for (n, v) in [("Duck on a pond", Scene::Duck), ("DUCKDOCK logo", Scene::Logo)] {
+            for (n, v) in SCENES {
                 x = u.button(x, b, n, i.st.scene == v, Act::Scene(v));
             }
             y += p(54.);
@@ -320,9 +336,18 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
                 }
             }
             u.line(l, y, pw);
-            let x = u.button(l, y + p(12.), "Check for updates now", false, Act::CheckUpdates);
-            u.text(x + p(10.), y + p(18.), &format!("Version {}. {}", crate::updater::VERSION, i.update), 18., muted, l + pw - x);
-            y += p(56.);
+            let (label, act) = match i.step {
+                Step::Check => ("Check for updates now", Act::CheckUpdates),
+                Step::Busy => ("Working…", Act::Busy),
+                Step::Install => ("Update and restart", Act::Update),
+                Step::Restart => ("Restart into the new version", Act::Update),
+            };
+            let x = u.button(l, y + p(12.), label, act == Act::Update, act);
+            if i.step != Step::Restart {
+                u.button(x, y + p(12.), "Restart DUCKDOCK", false, Act::Restart);
+            }
+            u.text(l, y + p(54.), &format!("Version {}. {}", crate::updater::VERSION, i.update), 18., muted, pw);
+            y += p(88.);
         }
         Section::Groups => {
             let g = i.st.group(page.group).clone();
@@ -491,7 +516,7 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
                     u.text(l + pw - w, y + p(8.), &t, 16., muted, pw);
                     y += p(20.);
                 }
-                u.text(l, y + p(8.), "CPU is the share of one processor core, averaged over half a minute.", 16., muted, pw);
+                u.text(l, y + p(8.), "CPU is the share of the whole processor, averaged over half a minute.", 16., muted, pw);
                 y += p(30.);
                 u.line(l, y, pw);
             }
@@ -524,7 +549,7 @@ mod tests {
         let mut st = State { grid: true, ..State::default() };
         st.fences.push(Fence { id: 1, tabs: vec![Tab { folder: Some("N:\\x".into()), ..Tab::new("x") }], ..Default::default() });
         let plugins = [Manifest { id: "a".into(), name: "A".into(), ..Default::default() }];
-        let info = Info { st: &st, autostart: false, preview: &[], plugins: &plugins, problems: &["b: bad".into()], running: &|_| true, usage: &|_| Some(Usage { cpu: 0.01, mb: 8. }), own: Some(Usage { cpu: 4., mb: 34. }), update: "Up to date." };
+        let info = Info { st: &st, autostart: false, preview: &[], plugins: &plugins, problems: &["b: bad".into()], running: &|_| true, usage: &|_| Some(Usage { cpu: 0.01, mb: 8. }), own: Some(Usage { cpu: 4., mb: 34. }), update: "Up to date.", step: Step::Install };
         for s in [1., 1.5] {
             for section in SECTIONS {
                 let mut page = Page { section, hot: None, focus: Some(7), edit: None, scroll: 0, group: 0 };
@@ -540,7 +565,7 @@ mod tests {
     #[test]
     fn long_text_can_be_edited() {
         let st = State::default();
-        let info = Info { st: &st, autostart: false, preview: &[], plugins: &[], problems: &[], running: &|_| false, usage: &|_| None, own: None, update: "" };
+        let info = Info { st: &st, autostart: false, preview: &[], plugins: &[], problems: &[], running: &|_| false, usage: &|_| None, own: None, update: "", step: Step::Check };
         let page = Page { section: Section::Rules, hot: None, focus: None, edit: Some((Act::EditWords(0), "żółw, ".repeat(60))), scroll: 0, group: 0 };
         draw(&info, &page, 1., &mut Fonts::new(None));
     }

@@ -3,6 +3,7 @@ use crate::canvas::{Canvas, Fonts, Img, Rect, Rgb, phosphor, pixelate};
 use crate::icons;
 use crate::model::*;
 use crate::shell::{self, Desktop, Screen};
+use crate::settings::Step;
 use crate::plugins::{self, Host, Manifest, News};
 use crate::view::{self, Hit, Label, Look, Metrics};
 use crate::wallpaper;
@@ -36,6 +37,8 @@ const WM_PLUGIN: u32 = WM_APP + 5;
 /// From the mouse hook: a button went down somewhere. lparam = the point.
 const WM_CLICK: u32 = WM_APP + 6;
 const WM_UPDATE: u32 = WM_APP + 7;
+/// Open the settings window, also from a second start of the program.
+pub const WM_SETTINGS: u32 = WM_APP + 8;
 const WM_ICON: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 /// From the mouse hook: 0 = double-click, 1 = drag, 2 = drag ended. lparam = start and end points.
@@ -100,6 +103,9 @@ struct App {
     found: Receiver<update::Found>,
     /// Shown in Settings.
     update_status: String,
+    update_step: Step,
+    /// Asked for in Settings: restart as soon as the download is done.
+    restart_when_ready: bool,
     /// The version offered in the note, to skip it.
     pending: Option<String>,
     /// The window in front when typing began.
@@ -1116,15 +1122,11 @@ impl App {
             30 => self.st.style = IconStyle::Original,
             31 => self.st.style = IconStyle::Pixel,
             32 => self.st.style = IconStyle::Phosphor,
-            40 => self.st.accent = Accent::Green,
-            41 => self.st.accent = Accent::Amber,
-            42 => self.st.accent = Accent::Ice,
-            43 => self.st.accent = Accent::Mono,
+            40..50 if cmd - 40 < ACCENTS.len() => self.st.accent = ACCENTS[cmd - 40].1,
             50 => self.st.wallpaper = Wallpaper::Animated,
             51 => self.st.wallpaper = Wallpaper::Still,
             52 => self.st.wallpaper = Wallpaper::Off,
-            53 => self.st.scene = Scene::Duck,
-            54 => self.st.scene = Scene::Logo,
+            60..70 if cmd - 60 < SCENES.len() => self.st.scene = SCENES[cmd - 60].1,
             _ => return,
         }
         self.restyle();
@@ -1236,22 +1238,20 @@ fn ask_portal(into: Option<u32>) {
 }
 fn tray_menu() {
     let Some((main, hidden, s)) = with(|a| (a.main, a.hidden, a.st.clone())) else { return };
+    let accents: Vec<_> = ACCENTS.iter().enumerate().map(|(k, (n, a))| (40 + k, *n, s.accent == *a)).collect();
+    let mut walls = vec![
+        (50, "Animated", s.wallpaper == Wallpaper::Animated),
+        (51, "Still", s.wallpaper == Wallpaper::Still),
+        (52, "Off", s.wallpaper == Wallpaper::Off),
+        (0, "", false),
+    ];
+    walls.extend(SCENES.iter().enumerate().map(|(k, (n, v))| (60 + k, *n, s.scene == *v)));
     let cmd = popup(
         main,
         cursor(),
         &[
-            ("", &[(20, if hidden { "Show fences" } else { "Hide fences" }, false), (21, "New fence", false), (24, "New folder portal…", false), (0, "", false)]),
-            (
-                "Wallpaper",
-                &[
-                    (50, "Animated", s.wallpaper == Wallpaper::Animated),
-                    (51, "Still", s.wallpaper == Wallpaper::Still),
-                    (52, "Off", s.wallpaper == Wallpaper::Off),
-                    (0, "", false),
-                    (53, "Duck on a pond", s.scene == Scene::Duck),
-                    (54, "DUCKDOCK logo", s.scene == Scene::Logo),
-                ],
-            ),
+            ("", &[(23, "Settings…", false), (0, "", false), (20, if hidden { "Show fences" } else { "Hide fences" }, false), (21, "New fence", false), (24, "New folder portal…", false), (0, "", false)]),
+            ("Wallpaper", &walls),
             (
                 "Icon style",
                 &[
@@ -1260,11 +1260,8 @@ fn tray_menu() {
                     (32, "Phosphor", s.style == IconStyle::Phosphor),
                 ],
             ),
-            (
-                "Accent",
-                &[(40, "Green", s.accent == Accent::Green), (41, "Amber", s.accent == Accent::Amber), (42, "Ice", s.accent == Accent::Ice), (43, "Black and white", s.accent == Accent::Mono)],
-            ),
-            ("", &[(23, "Settings…", false), (0, "", false), (99, "Quit", false)]),
+            ("Accent", &accents),
+            ("", &[(0, "", false), (99, "Quit", false)]),
         ],
     );
     if cmd == 99 {
@@ -1541,11 +1538,10 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_TRAY => match l.0 as u32 {
             WM_RBUTTONUP => tray_menu(),
-            WM_LBUTTONUP => {
-                with(|a| a.tray_command(20));
-            }
+            WM_LBUTTONUP => panel::open(),
             _ => {}
         },
+        WM_SETTINGS => panel::open(),
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM if shell::menu_message(msg, w, l) => {}
         #[cfg(debug_assertions)]
         m if m == WM_APP + 9 => FAKE.store(l.0, Relaxed),
@@ -1748,7 +1744,9 @@ pub fn run(file: PathBuf) -> Result<()> {
         let target = if cfg!(debug_assertions) { file.with_file_name("duckdock.exe") } else { std::env::current_exe().unwrap_or_default() };
         let (updates, found) = update::start(target);
 
-        let st = State::load(&file).unwrap_or_default();
+        let saved = State::load(&file);
+        let first = saved.is_none();
+        let st = saved.unwrap_or_default();
         let pond = wallpaper::start((st.wallpaper, st.accent, st.scene));
         let app = App {
             st,
@@ -1781,6 +1779,8 @@ pub fn run(file: PathBuf) -> Result<()> {
             updates,
             found,
             update_status: "Not checked yet.".into(),
+            update_step: Step::Check,
+            restart_when_ready: false,
             pending: None,
             drag: None,
             hidden: false,
@@ -1795,6 +1795,10 @@ pub fn run(file: PathBuf) -> Result<()> {
             a.poll_folders();
             a.load_plugins();
             a.after_update();
+            shell::keep_autostart(first);
+            if first {
+                a.welcome();
+            }
         });
         tray(main, NIM_ADD);
         SetTimer(Some(main), 1, 1500, None);
