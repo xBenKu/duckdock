@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 – in testing as 0.5.0-rc.1
+## 0.5.0 – in testing as 0.5.0-rc.2
 
 - Starts together with the desktop when you sign in, instead of waiting behind all other startup programs
 - Fences and icons appear before anything else is loaded
@@ -9,6 +9,10 @@
 - Icon sizes of 16 and 24
 - Telemetry shows what DUCKDOCK and its plugins use
 - The duck in the tray comes back after Explorer restarts
+- Search needs about 3 MB of memory instead of 117: the list of names stays in a file, and Windows reads what is needed
+- Search reads the disks three minutes after the start, not while Windows is still starting. The saved list answers until then
+- The mouse is only watched while the desktop is in use, not in games and other programs
+- The wallpaper stops on every monitor that is fully covered, also by several windows together
 
 ## 0.4.0 – 2026-12-21
 

@@ -48,7 +48,7 @@ Click the clock to change its style. Pull its edge to make it huge. Weather, dis
 - **Lists like `dir`,** with sizes and dates, for folders and any other fence
 - **Fits your screen:** follows the scaling of each monitor, with an interface size from 80% to 150% and icons from 16 to 64 pixels
 - **Roll up** a fence to its title, and point at it to peek inside
-- **Light:** about 35 MB of memory and under 1% of the processor. Only the file search needs more, about 120 MB, because it keeps every name ready
+- **Light:** about 35 MB of memory and under 1% of the processor. The file search adds about 3 MB, and more only while you search or while it reads the disks
 - **Updates itself,** and tells you what changed. You can turn that off
 
 ![The settings window](docs/settings.png)

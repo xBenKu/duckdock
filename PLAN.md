@@ -103,7 +103,7 @@ A plugin is a separate program that prints rows as JSON and reads clicks. This k
 
 ## Search
 
-`plugins/search` is a small Rust program with its own list of every file name on the built-in disks: 2.1 million names in about 117 MB of memory. It reads the disks once at each start (13 s with two threads, longer right after Windows starts, while the saved list already answers), then follows changes as Windows reports them. Measured on the test PC (12 threads, 2.1 million files), median times:
+`plugins/search` is a small Rust program with its own list of every file name on the built-in disks: 2.1 million names. The list stays in a file that Windows maps into memory, so it takes about 3 MB of its own; names that are new since the last reading are kept in memory. While you search, Windows lends up to 90 MB for the file and gets it back 30 s later. It reads the disks once, three minutes after the start (13 s with two threads, about 120 MB meanwhile, while the saved list already answers), then follows changes as Windows reports them. Measured on the test PC (12 threads, 2.1 million files), median times:
 
 | Search | DUCKDOCK | Windows index, start of a word | Windows index, anywhere in the name |
 |---|---|---|---|
@@ -132,11 +132,11 @@ What each plugin costs, measured on its own (processor use is of one core):
 | disks | under 0.01% | 1.3 MB (was 8 MB) | |
 | weather | 0.02% | 1.5 MB (was 13 MB) | |
 | telemetry | 0.1 to 0.2% | 9 MB (was 17 MB) | |
-| search | 0.1%, about 1.5 ms per letter typed | 117 MB | 26 s of processor time over 13 s |
+| search | 0.1%, about 2 to 5 ms per letter typed | 3 MB (was 117 MB) | nothing for 3 minutes, then 24 s of processor time over 13 s |
 
 DUCKDOCK itself does no measurable extra work for them. Settings → Plugins shows live numbers.
 
-What changed: only rows of the wallpaper that changed are sent to the screen, icons are saved for three days in `icons.bin`, the spare font is read only when a character needs it, and the wallpaper stops while the PC is locked.
+What changed: only rows of the wallpaper that changed are sent to the screen, icons are saved for three days in `icons.bin`, the spare font is read only when a character needs it, and the wallpaper stops while the PC is locked and on monitors that windows cover completely. The mouse hook exists only while the desktop or DUCKDOCK is in front.
 
 ## Risks
 

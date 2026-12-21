@@ -7,7 +7,7 @@
 //! It only reads file names. Nothing leaves the computer.
 mod index;
 
-use index::{Found, Index, appeared, background, give_back_memory, scan};
+use index::{Found, Index, appeared, background, give_back_memory, rest, scan, settle};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -16,6 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const SHOW: usize = 50;
+/// Reading the disks can wait until Windows has finished starting: the saved index answers already.
+const WAIT: Duration = Duration::from_secs(180);
 
 struct Shared {
     index: RwLock<Index>,
@@ -93,9 +95,17 @@ fn keep_fresh(s: &Arc<Shared>) {
     if let Some(x) = ready {
         *s.index.write().unwrap() = x;
     }
+    if had_one {
+        s.scanning.store(false, SeqCst);
+        s.changed.notify_all();
+        // Tests cannot wait that long.
+        let wait = std::env::var("DUCKDOCK_SEARCH_WAIT").ok().and_then(|w| w.parse().ok()).map_or(WAIT, Duration::from_secs);
+        std::thread::sleep(wait);
+    }
     let mut first = true;
     loop {
         s.scanning.store(true, SeqCst);
+        s.changed.notify_all();
         s.missed.store(false, SeqCst);
         s.progress.store(0, SeqCst);
         s.recent.lock().unwrap().clear();
@@ -111,9 +121,9 @@ fn keep_fresh(s: &Arc<Shared>) {
             *s.index.write().unwrap() = fresh.into_inner().unwrap();
         }
         first = false;
-        s.index.write().unwrap().shrink();
-        if let Err(e) = s.index.read().unwrap().save(&file) {
+        if let Err(e) = settle(&s.index, &file) {
             eprintln!("could not save {}: {e}", file.display());
+            s.index.write().unwrap().shrink();
         }
         give_back_memory();
         s.scanning.store(false, SeqCst);
@@ -218,11 +228,16 @@ fn find(s: &Shared, q: &str, mine: usize) -> Option<(Vec<Found>, usize, Duration
 }
 fn answer(s: &Shared) {
     let mut done = 0;
+    let mut used = false;
     loop {
         let mut q = s.query.lock().unwrap();
         while s.serial.load(SeqCst) == done {
-            let (next, timeout) = s.changed.wait_timeout(q, Duration::from_millis(1000)).unwrap();
+            let wait = if s.scanning.load(SeqCst) { 1 } else if used { 30 } else { 3600 };
+            let (next, timeout) = s.changed.wait_timeout(q, Duration::from_secs(wait)).unwrap();
             q = next;
+            if timeout.timed_out() && std::mem::take(&mut used) {
+                rest(); // nobody has searched for a while
+            }
             if timeout.timed_out() && s.scanning.load(SeqCst) {
                 break; // show progress, and more results as they come in
             }
@@ -237,6 +252,7 @@ fn answer(s: &Shared) {
             show(s, &[], 0, None);
             continue;
         }
+        used = true;
         let Some((mut found, total, took)) = find(s, &text, mine) else { continue };
         show(s, &found[..found.len().min(SHOW)], total, Some(took));
         // Now that the answer is on screen, drop files that no longer exist.

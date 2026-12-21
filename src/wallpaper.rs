@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -66,9 +67,10 @@ fn run(rx: Receiver<Settings>, (mut mode, mut accent, mut scene): Settings) {
                 redraw = true;
             }
             let locked = locked();
+            let windows = if locked || panes.is_empty() || mode != Wallpaper::Animated { vec![] } else { solid_windows() };
             for p in &mut panes {
                 let was = p.covered;
-                p.covered = locked || covered(&p.screen);
+                p.covered = locked || covered(p.screen.work, &windows);
                 redraw |= was && !p.covered;
             }
         }
@@ -218,23 +220,89 @@ fn locked() -> bool {
     }
 }
 
-/// True when the window in use fills this monitor, such as a game or a maximized app.
-fn covered(s: &Screen) -> bool {
-    unsafe {
-        let f = GetForegroundWindow();
-        let mut name = [0u16; 32];
-        let n = GetClassNameW(f, &mut name) as usize;
-        if ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..n]).as_str()) {
-            return false;
+/// Places of all open windows that nothing shines through.
+fn solid_windows() -> Vec<RECT> {
+    unsafe extern "system" fn each(h: HWND, all: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            let all = &mut *(all.0 as *mut Vec<RECT>);
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return true.into();
+            }
+            // Browsers are layered too, but say that they are opaque.
+            let style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            let (mut alpha, mut flags) = (0, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            let mut opaque = || GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut flags)).is_ok() && flags == LWA_ALPHA && alpha == 255;
+            if style & WS_EX_TRANSPARENT.0 != 0 || style & WS_EX_LAYERED.0 != 0 && !opaque() {
+                return true.into();
+            }
+            // Windows of closed apps and other virtual desktops count as visible, but are cloaked.
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            let mut name = [0u16; 32];
+            let n = GetClassNameW(h, &mut name) as usize;
+            // The frame without its invisible edges.
+            let mut r = RECT::default();
+            if cloaked == 0
+                && !["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..n]).as_str())
+                && DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32).is_ok()
+            {
+                all.push(r);
+            }
+            true.into()
         }
-        let mut r = RECT::default();
-        let (x, y, w, h) = s.work;
-        GetWindowRect(f, &mut r).is_ok() && r.left <= x && r.top <= y && r.right >= x + w && r.bottom >= y + h
     }
+    let mut all: Vec<RECT> = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
+/// True when these windows leave nothing of the area free, such as a game or a maximized program.
+fn covered((x, y, w, h): (i32, i32, i32, i32), windows: &[RECT]) -> bool {
+    let mut free = vec![RECT { left: x, top: y, right: x + w, bottom: y + h }];
+    for c in windows {
+        free = free
+            .into_iter()
+            .flat_map(|f| {
+                let (l, t, r, b) = (f.left.max(c.left), f.top.max(c.top), f.right.min(c.right), f.bottom.min(c.bottom));
+                if l >= r || t >= b {
+                    return vec![f];
+                }
+                // What is left above, below, and on both sides.
+                [RECT { bottom: t, ..f }, RECT { top: b, ..f }, RECT { left: f.left, top: t, right: l, bottom: b }, RECT { left: r, top: t, right: f.right, bottom: b }]
+                    .into_iter()
+                    .filter(|q| q.left < q.right && q.top < q.bottom)
+                    .collect()
+            })
+            .collect();
+        if free.is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_cover_a_monitor_together() {
+        let w = |left, top, right, bottom| super::RECT { left, top, right, bottom };
+        let covered = |l: &[super::RECT]| super::covered((100, 0, 1000, 500), l);
+        assert!(!covered(&[]));
+        assert!(covered(&[w(0, 0, 2000, 900)]));
+        assert!(covered(&[w(100, 0, 600, 500), w(600, 0, 1100, 500)]));
+        assert!(!covered(&[w(100, 0, 600, 500), w(601, 0, 1100, 500)])); // one column is enough
+        assert!(!covered(&[w(-900, 0, 100, 500), w(300, 100, 500, 200)]));
+        assert!(covered(&[w(300, 100, 500, 200), w(100, 0, 1100, 150), w(100, 150, 1100, 500)]));
+    }
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn cost_of_looking_at_windows() {
+        let t = std::time::Instant::now();
+        let n = (0..200).map(|_| super::solid_windows().len()).last();
+        println!("{n:?} windows, {:.3} ms", t.elapsed().as_secs_f64() * 5.);
+        println!("{:?}", super::solid_windows());
+    }
     #[test]
     fn drift_is_slow_and_small() {
         for m in 0..500 {

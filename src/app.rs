@@ -17,6 +17,9 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -1652,6 +1655,75 @@ static LAST_TIME: AtomicIsize = AtomicIsize::new(0);
 fn pack(p: POINT) -> isize {
     (p.x as u16 as isize) | (p.y as u16 as isize) << 16
 }
+fn far(a: isize, b: POINT) -> bool {
+    let (x, y) = (a as i16 as i32, (a >> 16) as i16 as i32);
+    (x - b.x).abs() + (y - b.y).abs() > 8
+}
+fn is_desktop(h: HWND) -> bool {
+    let mut name = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+    ["SHELLDLL_DefView", "SysListView32", "Progman", "WorkerW", "DuckdockPond"].contains(&String::from_utf16_lossy(&name[..n]).as_str())
+}
+/// The left button went down: perhaps the start of a new fence, or half of a double click.
+fn pressed(p: POINT, time: u32) {
+    let desk = is_desktop(unsafe { WindowFromPoint(p) });
+    DOWN.store(desk, Relaxed);
+    DRAGGED.store(false, Relaxed);
+    START.store(pack(p), Relaxed);
+    if desk {
+        let quick = time.wrapping_sub(LAST_TIME.load(Relaxed) as u32) < unsafe { GetDoubleClickTime() };
+        if quick && !far(LAST.load(Relaxed), p) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_DESK, WPARAM(0), LPARAM(pack(p) | pack(p) << 32));
+            }
+            DOWN.store(false, Relaxed);
+            LAST_TIME.store(0, Relaxed);
+        } else {
+            LAST_TIME.store(time as isize, Relaxed);
+            LAST.store(pack(p), Relaxed);
+        }
+    }
+}
+
+thread_local! {
+    static HOOK: std::cell::Cell<Option<HHOOK>> = const { std::cell::Cell::new(None) };
+}
+/// Watching the mouse wakes this program at every move, also in games. Only the desktop needs it,
+/// so it stops as soon as another program is in front.
+fn watch_mouse() {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut owner = 0;
+        GetWindowThreadProcessId(front, Some(&mut owner));
+        let want = owner == GetCurrentProcessId() || is_desktop(front);
+        match (want, HOOK.get()) {
+            (true, None) => {
+                // The click that brought the desktop to the front came before the hook. Zero when there was none.
+                let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+                let state = GetAsyncKeyState(button.0 as i32);
+                HOOK.set(SetWindowsHookExW(WH_MOUSE_LL, Some(hook), None, 0).ok());
+                let mut p = POINT::default();
+                if state != 0 && GetCursorPos(&mut p).is_ok() {
+                    pressed(p, GetTickCount());
+                    if state >= 0 {
+                        DOWN.store(false, Relaxed); // released again already
+                    }
+                }
+            }
+            (false, Some(h)) => {
+                let _ = UnhookWindowsHookEx(h);
+                HOOK.set(None);
+                DOWN.store(false, Relaxed);
+            }
+            // Forget clicks made in other programs: the state remembers one until it is asked.
+            (false, None) => _ = GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32),
+            _ => {}
+        }
+    }
+}
+unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    watch_mouse();
+}
 /// Only watches. Every event is passed on unchanged.
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -1661,35 +1733,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let ends = START.load(Relaxed) | pack(e.pt) << 32;
                 let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_DESK, WPARAM(k), LPARAM(ends));
             };
-            let far = |a: isize| {
-                let (x, y) = (a as i16 as i32, (a >> 16) as i16 as i32);
-                (x - e.pt.x).abs() + (y - e.pt.y).abs() > 8
-            };
             if [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN].contains(&(w.0 as u32)) {
                 let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_CLICK, WPARAM(0), LPARAM(pack(e.pt)));
             }
             match w.0 as u32 {
-                WM_LBUTTONDOWN => {
-                    let mut name = [0u16; 32];
-                    let n = GetClassNameW(WindowFromPoint(e.pt), &mut name) as usize;
-                    let desk = ["SHELLDLL_DefView", "SysListView32", "Progman", "WorkerW", "DuckdockPond"]
-                        .contains(&String::from_utf16_lossy(&name[..n]).as_str());
-                    DOWN.store(desk, Relaxed);
-                    DRAGGED.store(false, Relaxed);
-                    START.store(pack(e.pt), Relaxed);
-                    if desk {
-                        let quick = e.time.wrapping_sub(LAST_TIME.load(Relaxed) as u32) < GetDoubleClickTime();
-                        if quick && !far(LAST.load(Relaxed)) {
-                            send(0);
-                            DOWN.store(false, Relaxed);
-                            LAST_TIME.store(0, Relaxed);
-                        } else {
-                            LAST_TIME.store(e.time as isize, Relaxed);
-                            LAST.store(pack(e.pt), Relaxed);
-                        }
-                    }
-                }
-                WM_MOUSEMOVE if DOWN.load(Relaxed) && (DRAGGED.load(Relaxed) || far(START.load(Relaxed))) => {
+                WM_LBUTTONDOWN => pressed(e.pt, e.time),
+                WM_MOUSEMOVE if DOWN.load(Relaxed) && (DRAGGED.load(Relaxed) || far(START.load(Relaxed), e.pt)) => {
                     DRAGGED.store(true, Relaxed);
                     send(1);
                 }
@@ -1847,9 +1896,15 @@ pub fn run(file: PathBuf) -> Result<()> {
         SetTimer(Some(main), 1, 1500, None);
         std::thread::spawn(|| {
             // Own thread, so a slow moment in the app never slows the mouse.
-            let h = SetWindowsHookExW(WH_MOUSE_LL, Some(hook), None, 0);
+            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT);
+            SetTimer(None, 0, 3000, None); // in case Windows kept a change to itself
+            watch_mouse();
             let mut m = MSG::default();
-            while h.is_ok() && GetMessageW(&mut m, None, 0, 0).as_bool() {}
+            while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                if m.message == WM_TIMER {
+                    watch_mouse();
+                }
+            }
         });
 
         let mut m = MSG::default();

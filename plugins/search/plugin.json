@@ -8,5 +8,5 @@
     480,
     420
   ],
-  "cost": "medium: 120 MB, reads disks at start"
+  "cost": "light: about 3 MB, reads the disks once a day"
 }
