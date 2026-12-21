@@ -114,6 +114,7 @@ def hero():
         for k in range(48):
             frames.append(grab(r.pond()).crop((x, y, x + w, y + hh)).resize((w // 4, hh // 4), Image.Resampling.NEAREST).resize((w // 2, hh // 2), Image.Resampling.NEAREST))
             time.sleep(max(0, t + (k + 1) * .125 - time.time()))
+        assert len({f.tobytes() for f in frames}) > 10, 'the duck stands still: windows cover the main screen, or the PC is locked'
         pal = frames[0].quantize(16); frames = [i.quantize(palette=pal, dither=Image.Dither.NONE) for i in frames]
         frames[0].save(DOCS / 'duck.gif', save_all=True, append_images=frames[1:], duration=125, loop=0); print('duck.gif', (DOCS / 'duck.gif').stat().st_size // 1024, 'KB')
 def pink():
