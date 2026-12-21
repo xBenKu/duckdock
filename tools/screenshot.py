@@ -52,6 +52,11 @@ def furnish():
     for n in ('01 First light.mp3', '02 Reeds.mp3', '03 Duck and cover.mp3', '04 Ripples.mp3', 'cover.png', 'duck lyrics.txt'): (MUSIC / 'Albums/Pond Life' / n).write_text('x')
     for n in ('duck beat 90 bpm.wav', 'duck beat 140 bpm.wav'): (MUSIC / 'Loops' / n).write_text('x')
 
+    # Believable sizes for the lists. Always the same ones.
+    for k, f in enumerate(sorted(f for f in HOME.rglob('*') if f.is_file() and f.suffix != '.lnk')):
+        kb = {'.mp3': 5200, '.wav': 8900, '.zip': 7400, '.png': 340, '.pdf': 88, '.xlsx': 23}.get(f.suffix, 3)
+        os.truncate(f, kb * 1024 + kb * 97 * (k + 1) % 9973)
+
 items = lambda *n: [str(DESK / x) for x in n]
 fence = lambda id, x, y, w, h, *tabs, **k: dict(id=id, x=x, y=y, w=w, h=h, tabs=list(tabs), **k)
 tab = lambda name, items=(), **k: dict(name=name, items=list(items), **k)
@@ -100,8 +105,8 @@ def save(im, name, colors=256):
     im.quantize(colors, dither=Image.Dither.NONE).save(DOCS / name, optimize=True); print(name, im.size, (DOCS / name).stat().st_size // 1024, 'KB', flush=True)
 
 def hero():
-    f = [fence(1, 930, 330, 360, 150, plug('clock')), fence(2, 930, 492, 360, 272, plug('weather')), fence(3, 2448, 330, 360, 288, plug('telemetry')),
-         fence(4, 2448, 630, 360, 214, TOOLS, MORE), fence(5, 930, 776, 360, 156, PAPERS, group=1)]
+    f = [fence(1, 930, 330, 360, 150, plug('clock')), fence(2, 930, 492, 360, 272, plug('weather')), fence(3, 2448, 330, 360, 310, plug('telemetry')),
+         fence(4, 2448, 652, 360, 214, TOOLS, MORE), fence(5, 930, 776, 360, 156, PAPERS, group=1)]
     with Run(f, ['clock', 'weather', 'telemetry'], 9, wallpaper='animated') as r:
         save(r.shot().crop((900, 300, 2840, 1190)), 'screenshot.png')
         # The duck on its pond, one picture dot = four screen pixels. No scanlines: they would flicker when scaled.
@@ -118,7 +123,7 @@ def pink():
 def features():
     f = [fence(1, 1000, 300, 470, 250, tab('music', folder=str(MUSIC), list=True), group=2), fence(2, 1500, 300, 560, 250, plug('search'), group=3), fence(3, 2090, 300, 460, 250, TOOLS, PAPERS, MORE, group=1)]
     with Run(f, ['search'], 6, scene='clean') as r:
-        r.double(1100, 300 + 35 + 18); r.at(1100, 300 + 35 + 18 + 84); r.double(1100, 300 + 35 + 18 + 84)
+        r.double(1100, 300 + 35 + 18); r.at(1100, 300 + 35 + 18 + 60); r.double(1100, 300 + 35 + 18 + 60)
         r.type(1700, 300 + 52, 'duck'); im = r.shot()
         for name, x, w in (('portal', 1000, 470), ('search', 1500, 560), ('groups', 2090, 460)): save(im.crop((x - 14, 286, x + w + 14, 564)), name + '.png')
         u.SendMessageW(r.main, 0x800A, 0, 0); time.sleep(.5); save(grab(u.FindWindowW('DuckdockSettingsDev', None)), 'settings.png')

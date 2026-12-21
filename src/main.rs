@@ -6,6 +6,7 @@
 //!   duckdock --check-update DIR   look on GitHub, download into DIR, write DIR\update.txt
 //!   duckdock --after PID   start once that copy has ended (used to restart after an update)
 mod app;
+mod autostart;
 mod canvas;
 mod icons;
 mod model;

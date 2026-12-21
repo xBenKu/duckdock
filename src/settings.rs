@@ -34,6 +34,7 @@ pub enum Act {
     Style(IconStyle),
     Accent(Accent),
     IconSize(u32),
+    UiSize(u32),
     Opacity,
     Wallpaper(Wallpaper),
     Scene(Scene),
@@ -104,6 +105,8 @@ pub struct Drawn {
     pub hits: Vec<(Rect, Act)>,
     pub max_scroll: i32,
 }
+/// On top of the scaling of the monitor, which is followed by itself.
+const UI_SIZES: [u32; 6] = [80, 90, 100, 115, 130, 150];
 pub const SIZE: (f32, f32) = (900., 620.);
 pub const BAR: f32 = 40.;
 
@@ -265,7 +268,7 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
     match page.section {
         Section::Appearance => {
             let m = Metrics { s, icon: i.st.icon_size as f32, alpha: 255 };
-            let (cw, ch) = (p(m.icon + 38.), p(m.icon + 36.));
+            let (cw, ch) = m.cell();
             u.c.border(Rect::new(l, y, pw, ch + p(16.)), u.t.dim, p(1.).max(1), true);
             for (k, it) in i.preview.iter().enumerate() {
                 let r = Rect::new(l + p(8.) + k as i32 * cw, y + p(8.), cw, ch);
@@ -282,8 +285,14 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
             y += p(54.);
             let b = row(&mut u, y, "Icon size");
             let mut x = ctl;
-            for v in [32, 48, 64] {
+            for v in [16, 24, 32, 48, 64] {
                 x = u.button(x, b, &format!("{v} px"), i.st.icon_size == v, Act::IconSize(v));
+            }
+            y += p(54.);
+            let b = row(&mut u, y, "Interface size");
+            let mut x = ctl;
+            for v in UI_SIZES {
+                x = u.button(x, b, &format!("{v}%"), i.st.ui_size == v, Act::UiSize(v));
             }
             y += p(54.);
             let b = row(&mut u, y, "Accent");

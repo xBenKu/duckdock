@@ -7,7 +7,7 @@ A desktop organizer for Windows 11, written from scratch, in the spirit of Stard
 **Version 1**
 - Fences: draw one on empty desktop, then move, resize, rename, snap, roll up, or remove it.
 - Tabs: several groups in one fence.
-- Icons or list view, per tab.
+- Icons or a list in the style of `dir`, per tab.
 - Folder portals: a fence that shows a real folder.
 - Double-click the desktop to hide or show everything.
 - Rules that sort new desktop items into fences.
@@ -86,7 +86,7 @@ Each step ends with something you can run. Status on 20 December 2026:
 | 4 | **The look** and the animated pond | Done |
 | 5 | **Sorting** | First-run sorting, rules and folder portals: done. First-run window: not started |
 | 6 | **Layouts and settings** | Tray menu and settings window: done. Snapshots and layouts per monitor setup: not started |
-| 7 | **Daily use** | Start with Windows: done. Installer: not started |
+| 7 | **Daily use** | Start with Windows: done, with a task at sign-in (the startup list ran it 44 s after Explorer). Installer: not started |
 | + | **Plugins** | Done: own process per plugin, off until turned on. Included in `plugins/`: clock, telemetry, disks, weather, search |
 
 Step 0 comes first because it is the only part that could change the design. Windows does not officially support windows that live on the desktop, and its internals change between versions.

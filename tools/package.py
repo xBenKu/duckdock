@@ -26,6 +26,7 @@ READ_ME = """DUCKDOCK {v}
 5. DUCKDOCK starts with Windows. Settings > Behaviour > "Start with Windows" turns that off.
 
 To quit: right-click the duck > Quit. Your normal desktop icons come back.
+To remove it: turn off "Start with Windows", quit, and delete the folder.
 Settings are kept in %APPDATA%\\DUCKDOCK. You can move the program's folder:
 start it once from the new place.
 

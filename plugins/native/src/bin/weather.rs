@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// Right after Windows starts, the network is often a few seconds late.
+fn again(rows: &[Value]) -> Duration {
+    Duration::from_secs(if rows.is_empty() { 15 } else { 60 })
+}
 const DAYS_AHEAD: usize = 4;
 const WIDTH: usize = 13; // characters kept for the big icon
 const HINT: &str = "# Write your city on the first line, for example: Gdynia\n";
@@ -187,18 +191,18 @@ fn main() {
                         }
                         None => {
                             let mut r = rows.clone();
-                            r.push(say("No connection. Trying again in a minute.", "warn"));
+                            r.push(say(if rows.is_empty() { "No connection yet. Trying again." } else { "No connection. Trying again in a minute." }, "warn"));
                             plugin::show(&r);
-                            due = Instant::now() + Duration::from_secs(60);
+                            due = Instant::now() + again(&rows);
                         }
                     }
                     place = Some(p);
                 }
                 Err(_) => {
                     let mut r = rows.clone();
-                    r.push(say("No connection. Trying again in a minute.", "warn"));
+                    r.push(say(if rows.is_empty() { "No connection yet. Trying again." } else { "No connection. Trying again in a minute." }, "warn"));
                     plugin::show(&r);
-                    due = Instant::now() + Duration::from_secs(60);
+                    due = Instant::now() + again(&rows);
                 }
             }
         }

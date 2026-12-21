@@ -25,7 +25,9 @@ pub fn open() {
         return;
     };
     let _ = main;
-    let (w, h) = (view::px(settings::SIZE.0, s.scale), view::px(settings::SIZE.1, s.scale));
+    autostart::forget();
+    let scale = fitting(s.scale, s.work);
+    let (w, h) = (view::px(settings::SIZE.0, scale), view::px(settings::SIZE.1, scale));
     let (x, y) = (s.work.0 + (s.work.2 - w) / 2, s.work.1 + (s.work.3 - h) / 2);
     unsafe {
         let Ok(inst) = GetModuleHandleW(None) else { return };
@@ -35,7 +37,7 @@ pub fn open() {
         };
         with(|a| {
             let page = Page { section: Section::Appearance, hot: None, focus: None, edit: None, scroll: 0, group: 0 };
-            a.panel = Some(Panel { hwnd, page, hits: vec![], max: 0, scale: s.scale, sliding: None });
+            a.panel = Some(Panel { hwnd, page, hits: vec![], max: 0, scale, sliding: None });
             a.panel_paint();
             a.wake(); // every fence is visible while settings are open
         });
@@ -44,7 +46,30 @@ pub fn open() {
     }
 }
 
+/// The settings have to fit on the monitor whatever the scaling.
+fn fitting(scale: f32, (_, _, w, h): (i32, i32, i32, i32)) -> f32 {
+    scale.min(w as f32 / settings::SIZE.0).min(h as f32 / settings::SIZE.1)
+}
+
 impl App {
+    /// After a change of size, or on a monitor with another scaling. Keeps the top left corner.
+    fn fit_panel(&mut self, monitor: Option<f32>) {
+        let Some(p) = &self.panel else { return };
+        let (hwnd, mut r) = (p.hwnd, RECT::default());
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut r);
+        }
+        let s = self.screen_at((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let scale = fitting(monitor.map_or(s.scale, |m| m * self.st.ui_size as f32 / 100.), s.work);
+        let (w, h) = (view::px(settings::SIZE.0, scale), view::px(settings::SIZE.1, scale));
+        let (x, y) = (r.left.min(s.work.0 + s.work.2 - w).max(s.work.0), r.top.min(s.work.1 + s.work.3 - h).max(s.work.1));
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        if let Some(p) = &mut self.panel {
+            p.scale = scale;
+        }
+    }
     pub(super) fn panel_paint(&mut self) {
         let Some(mut p) = self.panel.take() else { return };
         // The same few icons every time, not whatever the map returns first.
@@ -55,13 +80,13 @@ impl App {
             .step_by((names.len() / 8).max(1))
             .filter_map(|i| {
                 let c = self.icons.get(&i.path)?;
-                Some(Label { name: &i.name, ext: &i.ext, img: Some(&c.styled), original: Some(&c.original) })
+                Some(Label { name: &i.name, ext: &i.ext, size: None, when: "", img: Some(&c.styled), original: Some(&c.original) })
             })
             .collect();
         let running = |id: &str| self.host.is_running(id);
         let info = Info {
             st: &self.st,
-            autostart: shell::autostart(),
+            autostart: autostart::on(),
             preview: &preview,
             plugins: &self.plugins,
             problems: &self.problems,
@@ -194,6 +219,14 @@ impl App {
                 self.ask_icons();
                 self.restyle();
             }
+            Act::UiSize(n) => {
+                self.st.ui_size = n;
+                self.save();
+                self.rebuild();
+                self.asked.clear();
+                self.ask_icons();
+                self.fit_panel(None);
+            }
             Act::Opacity | Act::Faded(_) => {
                 if let Some(p) = &mut self.panel {
                     p.sliding = Some(act);
@@ -209,7 +242,7 @@ impl App {
                     Toggle::SnapSize => st.snap_size ^= true,
                     Toggle::Grid => st.grid ^= true,
                     Toggle::OneClick => st.one_click ^= true,
-                    Toggle::Autostart => shell::set_autostart(!shell::autostart()),
+                    Toggle::Autostart => autostart::set(!autostart::on()),
                     Toggle::AutoUpdate => st.auto_update ^= true,
                     Toggle::Replace => {
                         st.replace_icons ^= true;
@@ -489,9 +522,7 @@ pub unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
         WM_CLOSE => run(Act::Close, 0),
         WM_DPICHANGED => {
             with(|a| {
-                if let Some(p) = &mut a.panel {
-                    p.scale = (w.0 & 0xffff) as f32 / 96.;
-                }
+                a.fit_panel(Some((w.0 & 0xffff) as f32 / 96.));
                 a.panel_paint();
             });
         }

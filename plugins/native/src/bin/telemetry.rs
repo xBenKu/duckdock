@@ -3,11 +3,16 @@
 //! Click a meter to open Task Manager.
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::FILETIME;
+use std::collections::{HashMap, VecDeque};
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Performance::*;
+use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::Threading::*;
+use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 use windows::core::w;
 
 const EVERY: Duration = Duration::from_secs(2);
@@ -79,7 +84,7 @@ impl Gpu {
             if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut n, Some(items)) != 0 {
                 return None;
             }
-            let mut engines = std::collections::HashMap::<String, f64>::new();
+            let mut engines = HashMap::<String, f64>::new();
             for i in std::slice::from_raw_parts(items, n as usize) {
                 let name = i.szName.to_string().unwrap_or_default().to_lowercase();
                 let kind = name.rsplit_once("engtype_").map_or("", |k| k.1);
@@ -98,6 +103,73 @@ impl Drop for Gpu {
         unsafe {
             PdhCloseQuery(self.query);
         }
+    }
+}
+
+/// What DUCKDOCK costs together with its plugins, like in its settings.
+#[derive(Default)]
+struct Duck {
+    app: u32,
+    /// Processor cycles of every program at the last look.
+    last: HashMap<u32, u64>,
+    used: u64,
+    /// Clock of the processor and cycles used by then, over half a minute.
+    samples: VecDeque<(u64, u64)>,
+}
+impl Duck {
+    fn open() -> Self {
+        let mut d = Self { app: Self::parent().unwrap_or(0), ..Default::default() };
+        d.look();
+        d
+    }
+    fn parent() -> Option<u32> {
+        unsafe {
+            let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more && e.th32ProcessID != std::process::id() {
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+            more.then_some(e.th32ParentProcessID)
+        }
+    }
+    /// DUCKDOCK keeps its plugins in one job. Programs opened from a fence are not in there,
+    /// although Windows calls DUCKDOCK their parent too.
+    fn plugins() -> Vec<u32> {
+        #[repr(C)]
+        struct List {
+            head: [u32; 2],
+            ids: [usize; 64],
+        }
+        let mut l = List { head: [0; 2], ids: [0; 64] };
+        let ok = unsafe { QueryInformationJobObject(None, JobObjectBasicProcessIdList, &mut l as *mut _ as *mut _, size_of::<List>() as u32, None) }.is_ok();
+        if ok { l.ids.iter().take(l.head[1] as usize).map(|i| *i as u32).collect() } else { vec![std::process::id()] }
+    }
+    /// Percent of the whole processor, and megabytes.
+    fn look(&mut self) -> (f64, f64) {
+        let (mut now, mut bytes) = (HashMap::new(), 0);
+        for id in Self::plugins().into_iter().chain([self.app]) {
+            unsafe {
+                let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { continue };
+                let (mut cycles, mut m) = (0, PROCESS_MEMORY_COUNTERS_EX::default());
+                let size = size_of_val(&m) as u32;
+                if QueryProcessCycleTime(p, &mut cycles).is_ok() && GetProcessMemoryInfo(p, &mut m as *mut _ as *mut _, size).is_ok() {
+                    now.insert(id, cycles);
+                    bytes += m.PrivateUsage;
+                }
+                let _ = CloseHandle(p);
+            }
+        }
+        self.used += now.iter().filter_map(|(id, c)| Some(c.saturating_sub(*self.last.get(id)?))).sum::<u64>();
+        self.last = now;
+        self.samples.push_back((unsafe { std::arch::x86_64::_rdtsc() }, self.used));
+        if self.samples.len() > 15 {
+            self.samples.pop_front();
+        }
+        let (a, b) = (self.samples[0], self.samples[self.samples.len() - 1]);
+        let threads = std::thread::available_parallelism().map_or(1., |n| n.get() as f64);
+        ((b.1 - a.1) as f64 / (b.0 - a.0).max(1) as f64 * 100. / threads, bytes as f64 / 1048576.)
     }
 }
 
@@ -121,6 +193,7 @@ fn main() {
             plugin::open("taskmgr.exe");
         }
     });
+    let mut duck = Duck::open();
     let mut gpu = Gpu::open();
     let (mut idle, mut total) = cpu_times();
     let (mut got, mut sent) = network();
@@ -142,6 +215,8 @@ fn main() {
             plugin::line("RAM", &format!("{used:.1} / {ram:.0} GB")),
             plugin::line("UPTIME", &format!("{}d {:02}:{:02}", up / 1440, up / 60 % 24, up % 60)),
         ]);
+        let (share, mb) = duck.look();
+        rows.push(plugin::line("DUCKDOCK", &format!("{share:.2}%  {mb:.0} MB")));
         if HEX {
             rows.extend(dump(&[t, i, g, s, (used * (1u64 << 30) as f64) as u64, unsafe { GetTickCount64() }]));
         }
@@ -165,6 +240,8 @@ mod tests {
         assert!(b > a);
         assert_eq!(dump(&[0x1234_5678, 1, 2]).len(), 1);
         assert_eq!((rate(2048.), rate(3. * 1048576.)), ("2 KB/s".to_string(), "3.0 MB/s".to_string()));
+        let mut d = Duck::open();
+        assert!(d.app != 0 && d.look().1 > 1.);
         let _ = Gpu::open().and_then(|mut g| g.load()); // may be missing on some machines
     }
 }

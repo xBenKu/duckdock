@@ -1,6 +1,6 @@
 //! Fence windows, mouse and keyboard, tray icon.
 use crate::canvas::{Canvas, Fonts, Img, Rect, Rgb, phosphor, pixelate};
-use crate::icons;
+use crate::{autostart, icons};
 use crate::model::*;
 use crate::shell::{self, Desktop, Screen};
 use crate::settings::Step;
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -87,7 +87,7 @@ struct App {
     problems: Vec<String>,
     news: Receiver<(String, u32, News)>,
     panel: Option<panel::Panel>,
-    seen: Option<Vec<std::ffi::OsString>>,
+    seen: Option<Vec<(std::ffi::OsString, u64)>>,
     fonts: Fonts,
     wins: Vec<Win>,
     desk: Option<Desktop>,
@@ -180,16 +180,26 @@ impl App {
         let hit = self.screens.iter().find(|s| inside(s.full, POINT { x, y }));
         *hit.or_else(|| self.screens.iter().find(|s| s.primary)).unwrap_or(&self.screens[0])
     }
+    /// Dots across an icon. Small ones would turn to mush with fewer than they have pixels.
+    fn dots(&self) -> usize {
+        let n = self.st.icon_size as usize;
+        if n <= 24 { n } else { n / 2 }
+    }
+    /// The monitors, with the size chosen in Settings on top of their own scaling.
+    fn read_screens(ui: u32) -> Vec<Screen> {
+        shell::screens().into_iter().map(|s| Screen { scale: s.scale * ui as f32 / 100., ..s }).collect()
+    }
     fn style(&self, img: &Img) -> Img {
         match self.st.style {
             IconStyle::Original => img.clone(),
             // Two screen pixels per icon pixel at 100% scaling.
-            IconStyle::Pixel => pixelate(img, self.st.icon_size as usize / 2),
-            IconStyle::Phosphor => phosphor(img, self.st.icon_size as usize / 2, &self.st.accent.theme().ramp),
+            IconStyle::Pixel => pixelate(img, self.dots()),
+            IconStyle::Phosphor => phosphor(img, self.dots(), &self.st.accent.theme().ramp),
         }
     }
     fn rescan(&mut self) {
-        let Some(items) = shell::scan() else { return };
+        let placed = self.st.fences.iter().flat_map(|f| &f.tabs).flat_map(|t| &t.items).map(String::as_str).collect();
+        let Some(items) = shell::scan(&placed) else { return };
         self.seen = shell::fingerprint();
         if self.settle(&items) {
             self.save();
@@ -446,11 +456,17 @@ impl App {
         self.lines.drain(..).for_each(close);
         self.drag = None;
         self.ghost_off();
-        self.screens = shell::screens();
+        self.screens = Self::read_screens(self.st.ui_size);
         self.desk = Desktop::find();
         self.native_icons();
         if !self.screens.is_empty() {
             self.sync();
+        }
+    }
+    /// At sign-in DUCKDOCK can be there before Explorer. Looking for a window costs next to nothing.
+    fn wait_for_desktop(&self) {
+        unsafe {
+            SetTimer(Some(self.main), DESKTOP_TIMER, 50, None);
         }
     }
     fn native_icons(&self) {
@@ -472,7 +488,7 @@ impl App {
         let theme = self.st.theme_of(f);
         let tint = self.st.group(f.group).color.filter(|_| self.st.style == IconStyle::Phosphor);
         if let Some(c) = tint {
-            let n = self.st.icon_size as usize / 2;
+            let n = self.dots();
             for p in &f.tab().items {
                 if let Some(i) = self.icons.get_mut(p)
                     && !i.tinted.contains_key(&c)
@@ -496,8 +512,8 @@ impl App {
                 return None;
             }
             let ic = icons.get(p).or_else(|| icons.get(&icon_key(p)));
-            let (name, ext) = i.map_or(("", ""), |i| (&i.name, &i.ext));
-            Some(Label { name, ext, img: ic.map(|c| tint.and_then(|t| c.tinted.get(&t)).unwrap_or(&c.styled)), original: ic.map(|c| &c.original) })
+            let (name, ext, when) = i.map_or(("", "", ""), |i| (&i.name, &i.ext, &i.when));
+            Some(Label { name, ext, when, size: i.and_then(|i| i.size), img: ic.map(|c| tint.and_then(|t| c.tinted.get(&t)).unwrap_or(&c.styled)), original: ic.map(|c| &c.original) })
         };
         let c = view::paint(f, (w, shown), &win.look, m, &theme, &mut self.fonts, label);
         let (lx, ly) = d.local(x, y);
@@ -1198,7 +1214,7 @@ fn fence_menu(id: u32) {
     };
     let mut e = vec![(1, if rolled { "Unroll" } else { "Roll up" }, false)];
     if !plugin {
-        e.push((2, if list { "Show as icons" } else { "Show as list" }, false));
+        e.push((2, if list { "Show as icons" } else { "Show as a list (dir)" }, false));
     }
     match (portal, plugin) {
         (true, _) => e.push((9, "Open this folder", false)),
@@ -1468,15 +1484,32 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 a.panel_icons();
             });
         }
+        WM_TIMER if w.0 == DESKTOP_TIMER => {
+            with(|a| {
+                if Desktop::find().is_some() {
+                    unsafe {
+                        let _ = KillTimer(Some(h), DESKTOP_TIMER);
+                    }
+                    a.rebuild();
+                }
+            });
+        }
+        // The fences and their icons are on the screen by now.
+        WM_TIMER if w.0 == PLUGIN_TIMER => {
+            unsafe {
+                let _ = KillTimer(Some(h), PLUGIN_TIMER);
+            }
+            with(|a| a.load_plugins());
+        }
         WM_TIMER => {
             with(|a| {
                 if !a.desk.is_some_and(|d| d.alive()) {
-                    return a.rebuild(); // Explorer restarted
+                    return a.wait_for_desktop(); // Explorer restarted
                 }
                 a.native_icons();
                 a.host.sample();
-                // Every six hours.
-                if a.ticks % 14_400 == 10 {
+                // A minute after the start, when the computer is less busy, then every six hours.
+                if a.ticks % 14_400 == 40 {
                     a.check_updates(false);
                 }
                 // Another program came to the front since typing began, for example with Alt+Tab.
@@ -1504,7 +1537,7 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             with(|a| {
-                if shell::screens() != a.screens {
+                if App::read_screens(a.st.ui_size) != a.screens {
                     a.rebuild();
                 }
             });
@@ -1569,6 +1602,7 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             });
             unsafe { PostQuitMessage(0) };
         }
+        m if m != 0 && m == TASKBAR.load(Relaxed) => tray(h, NIM_ADD),
         _ => return unsafe { DefWindowProcW(h, msg, w, l) },
     }
     LRESULT(0)
@@ -1605,6 +1639,9 @@ fn tray(h: HWND, what: NOTIFY_ICON_MESSAGE) {
 
 /* ---------- mouse on the empty desktop ---------- */
 static ICONS_DUE: AtomicBool = AtomicBool::new(false);
+static TASKBAR: AtomicU32 = AtomicU32::new(0);
+const DESKTOP_TIMER: usize = 3;
+const PLUGIN_TIMER: usize = 4;
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static DOWN: AtomicBool = AtomicBool::new(false);
 static DRAGGED: AtomicBool = AtomicBool::new(false);
@@ -1748,6 +1785,7 @@ pub fn run(file: PathBuf) -> Result<()> {
         let first = saved.is_none();
         let st = saved.unwrap_or_default();
         let pond = wallpaper::start((st.wallpaper, st.accent, st.scene));
+        let screens = App::read_screens(st.ui_size);
         let app = App {
             st,
             file,
@@ -1769,7 +1807,7 @@ pub fn run(file: PathBuf) -> Result<()> {
             fonts: Fonts::new(Some("C:\\Windows\\Fonts\\segoeui.ttf".into())),
             wins: vec![],
             desk: Desktop::find(),
-            screens: shell::screens(),
+            screens,
             main,
             ghost: None,
             lines: vec![],
@@ -1793,14 +1831,19 @@ pub fn run(file: PathBuf) -> Result<()> {
             a.rescan();
             a.native_icons();
             a.poll_folders();
-            a.load_plugins();
+            if a.desk.is_none() {
+                a.wait_for_desktop();
+            }
             a.after_update();
-            shell::keep_autostart(first);
+            autostart::keep(first);
             if first {
                 a.welcome();
             }
         });
+        // Explorer tells everyone when there is a new taskbar: after it restarted, or at sign-in.
+        TASKBAR.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         tray(main, NIM_ADD);
+        SetTimer(Some(main), PLUGIN_TIMER, 150, None);
         SetTimer(Some(main), 1, 1500, None);
         std::thread::spawn(|| {
             // Own thread, so a slow moment in the app never slows the mouse.

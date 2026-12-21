@@ -27,9 +27,14 @@ pub struct Release {
     pub plugins: Vec<(String, Asset)>,
 }
 
-fn parts(v: &str) -> [u64; 3] {
-    let mut n = v.trim().trim_start_matches(['v', 'V']).split(['.', '-', '+']).map(|p| p.parse().unwrap_or(0));
-    [n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0)]
+/// The last number is for test versions: 0.5.0-rc.1 comes before rc.2, and both before 0.5.0.
+fn parts(v: &str) -> [u64; 4] {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let v = v.split('+').next().unwrap_or(v);
+    let (main, test) = v.split_once('-').map_or((v, None), |(a, b)| (a, Some(b)));
+    let mut n = main.split('.').map(|p| p.parse().unwrap_or(0));
+    let test = test.map_or(u64::MAX, |t| t.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0));
+    [n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0), test]
 }
 pub fn newer(version: &str, than: &str) -> bool {
     parts(version) > parts(than)
@@ -166,6 +171,8 @@ mod tests {
     #[test]
     fn versions() {
         assert!(newer("v0.2.0", "0.1.9") && newer("0.10.0", "0.9.9") && newer("1.0", "0.99.99"));
+        assert!(newer("0.5.0", "0.5.0-rc.1") && newer("0.5.0-rc.2", "0.5.0-rc.1") && newer("v0.5.0-rc.1", "0.4.0") && newer("0.5.1-rc.1", "0.5.0"));
+        assert!(!newer("0.5.0-rc.1", "0.5.0") && !newer("0.4.0", "0.5.0-rc.1") && !newer("0.5.0-rc.1", "0.5.0-rc.1"));
         assert!(!newer("0.2.0", "0.2.0") && !newer("v0.1.0", "0.2.0") && !newer("nonsense", "0.0.1"));
     }
     #[test]

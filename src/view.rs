@@ -28,9 +28,12 @@ pub struct Look {
     /// The file row that Enter opens, counted among file rows.
     pub pick: usize,
 }
+#[derive(Default)]
 pub struct Label<'a> {
     pub name: &'a str,
     pub ext: &'a str,
+    pub size: Option<u64>,
+    pub when: &'a str,
     pub img: Option<&'a Img>,
     pub original: Option<&'a Img>,
 }
@@ -41,6 +44,25 @@ pub struct Metrics {
     pub s: f32,
     pub icon: f32,
     pub alpha: u32,
+}
+impl Metrics {
+    /// Room for an icon and two lines of its name. Small icons still need space for the text.
+    pub fn cell(self) -> (i32, i32) {
+        (px((self.icon + 38.).max(72.), self.s), px(self.icon + 36., self.s))
+    }
+}
+/// Lines of a list sit close together, like in a terminal.
+const LINE: f32 = 20.;
+/// Bytes the way `dir` writes them: 1,234,567. Larger files are rounded so the column stays narrow.
+pub fn bytes(n: u64) -> String {
+    let (n, unit) = match n {
+        0..10_000_000 => (n, ""),
+        10_000_000..10_000_000_000 => (n >> 20, " MB"),
+        _ => (n >> 30, " GB"),
+    };
+    let d = n.to_string();
+    let parts: Vec<&str> = d.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap()).collect();
+    parts.join(",") + unit
 }
 
 pub fn px(v: f32, s: f32) -> i32 {
@@ -172,7 +194,7 @@ pub fn layout(f: &Fence, w: i32, h: i32, scroll: i32, m: Metrics, fonts: &mut Fo
     let n = if plugin { f.tab().rows.len() } else { f.tab().items.len() } as i32;
     let (mut cells, content);
     if f.tab().list || plugin {
-        let rh = p(28.);
+        let rh = p(LINE);
         let mut y = body.y + p(4.) - scroll;
         let big = if plugin { big_size(f, body.w, body.h, s, fonts) } else { Big::Pixel(0.) };
         cells = (0..n as usize)
@@ -182,11 +204,13 @@ pub fn layout(f: &Fence, w: i32, h: i32, scroll: i32, m: Metrics, fonts: &mut Fo
                 r
             })
             .collect::<Vec<_>>();
-        content = y + scroll - body.y + p(4.);
+        // A list ends with the totals.
+        content = y + scroll - body.y + p(4.) + if plugin || n == 0 { 0 } else { rh };
     } else {
         let inner = body.w - p(10.);
-        let cols = (inner / p(m.icon + 38.)).max(1);
-        let (cw, ch) = (inner / cols, p(m.icon + 36.));
+        let (cw, ch) = m.cell();
+        let cols = (inner / cw).max(1);
+        let cw = inner / cols;
         content = (n + cols - 1) / cols * ch + p(8.);
         cells = (0..n)
             .map(|i| Rect::new(body.x + p(5.) + i % cols * cw, body.y + p(5.) + i / cols * ch - scroll, cw, ch))
@@ -464,6 +488,17 @@ pub fn paint<'a>(
                 }
             }
         }
+        let (when_w, size_w) = (fonts.width("2026-12-21  16:04", 17. * s), fonts.width("9,999,999", 17. * s));
+        let room = l.body.w - p(44.) - p(150.);
+        let columns = (room >= when_w + size_w + p(28.), room >= size_w + p(12.));
+        if let Some(last) = l.cells.last().filter(|_| tab.list && tab.plugin.is_none()) {
+            let all: Vec<_> = items.iter().filter_map(|i| item(i)).filter(|i| i.name != "..").collect();
+            let dirs = all.iter().filter(|i| i.ext == "folder").count();
+            let total = all.iter().filter_map(|i| i.size).sum();
+            let text = format!("{} file(s), {} dir(s), {}{}", all.len() - dirs, dirs, bytes(total), if total < 10_000_000 { " bytes" } else { "" });
+            let text = fonts.fit(&text, 17. * s, last.w - p(24.));
+            c.text(fonts, last.x + p(12.), last.y + last.h + p(1.), &text, 17. * s, th.muted);
+        }
         for (i, (r, path)) in l.cells.iter().zip(items).enumerate() {
             if r.y + r.h < l.body.y || r.y > l.body.y + l.body.h {
                 continue;
@@ -480,13 +515,26 @@ pub fn paint<'a>(
             let ink = if sel { th.title } else { th.text };
             if f.tab().list {
                 if let Some(m) = img {
-                    c.image(r.x + p(10.), r.y + p(4.), p(20.), m);
+                    c.image(r.x + p(10.), r.y + p(2.), p(16.), m);
                 }
-                let es = 15. * s;
-                let ew = fonts.width(it.ext, es);
-                let name = fonts.fit(it.name, 17. * s, r.w - p(62.) - ew);
-                c.text(fonts, r.x + p(40.), r.y + p(5.), &name, 17. * s, ink);
-                c.text(fonts, r.x + r.w - p(12.) - ew, r.y + p(6.), it.ext, es, th.muted);
+                let (fs, y) = (17. * s, r.y + p(1.));
+                let folder = it.ext == "folder";
+                let name = if folder || ["", "lnk", "url", "system"].contains(&it.ext) { it.name.to_string() } else { format!("{}.{}", it.name, it.ext) };
+                let mut end = r.x + r.w - p(12.);
+                // Columns that do not fit are left out, the date first.
+                if columns.0 {
+                    c.text(fonts, end - when_w, y, it.when, fs, th.muted);
+                    end -= when_w + p(16.);
+                }
+                if columns.1 {
+                    let t = if folder { "<DIR>".to_string() } else { it.size.map(bytes).unwrap_or_default() };
+                    let tw = fonts.width(&t, fs);
+                    c.text(fonts, end - tw, y, &t, fs, if folder { th.green } else { th.muted });
+                    end -= size_w + p(12.);
+                }
+                let x = r.x + p(32.);
+                let name = fonts.fit(&name, fs, end - x);
+                c.text(fonts, x, y, &name, fs, ink);
             } else {
                 cell(&mut c, fonts, *r, &it, hot, m, ink);
             }
@@ -546,6 +594,10 @@ mod tests {
         }
     }
     #[test]
+    fn sizes_read_like_dir() {
+        assert_eq!([0, 999, 1234, 9_999_999, 50 << 20, 40 << 30].map(bytes), ["0", "999", "1,234", "9,999,999", "50 MB", "40 GB"]);
+    }
+    #[test]
     fn digits_grow_with_the_fence() {
         let mut fonts = Fonts::new(None);
         let rows: Vec<crate::plugins::Row> = serde_json::from_str(r#"[{"text":"18:28","big":true},{"text":"SUN","fill":".","right":"x"}]"#).unwrap();
@@ -579,9 +631,9 @@ mod tests {
         let th = crate::model::Accent::Green.theme();
         for size in [(1, 1), (35, 35), (300, 35), (300, 200)] {
             let look = Look { hover: true, scroll: 40, ..Default::default() };
-            let lab = |_: &str| Some(Label { name: "Name", ext: "pdf", img: None, original: None });
-            for icon in [32., 64.] {
-                paint(&fence(20, false), size, &look, Metrics { s: 1.25, icon, alpha: 200 }, &th, &mut fonts, lab);
+            let lab = |_: &str| Some(Label { name: "Name", ext: "pdf", size: Some(5), when: "2026-12-21  16:04", ..Default::default() });
+            for (icon, list) in [(16., false), (64., false), (24., true)] {
+                paint(&fence(20, list), size, &look, Metrics { s: 1.25, icon, alpha: 200 }, &th, &mut fonts, lab);
             }
             let rows = serde_json::from_str(r#"[{"text":"18:28","big":true},{"text":"a","bar":7,"id":"x"},{"right":"b","color":"warn","bar":-1},{"text":"C:","meter":0.5,"right":"5%"},{"fill":"-="},{"meter":9},{"input":"Search"},{"text":"a.txt","path":"C:\\a.txt","right":"C:\\very\\long"}]"#).unwrap();
             let mut f = fence(0, false);

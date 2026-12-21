@@ -42,11 +42,12 @@ fn run(rx: Receiver<Settings>, (mut mode, mut accent, mut scene): Settings) {
     let mut check = Instant::now() - Duration::from_secs(9);
     let mut redraw = true;
     loop {
-        let wait = if mode == Wallpaper::Animated && panes.iter().any(|p| !p.covered) { FRAME } else { Duration::from_millis(300) };
+        let wait = if mode == Wallpaper::Animated && panes.iter().any(|p| !p.covered) { FRAME } else { Duration::from_millis(if desk.is_none() && mode != Wallpaper::Off { 50 } else { 300 }) };
         let began = Instant::now();
         pump();
 
-        if check.elapsed() > Duration::from_millis(700) {
+        // At sign-in the desktop may not be there yet.
+        if check.elapsed() > Duration::from_millis(700) || (desk.is_none() && mode != Wallpaper::Off) {
             check = Instant::now();
             let now = if mode == Wallpaper::Off { vec![] } else { shell::screens() };
             let found = Desktop::find();

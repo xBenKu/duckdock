@@ -2,12 +2,14 @@
 use crate::canvas::{Canvas, Img};
 use crate::model::Item;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::c_void;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::{CF_HDROP, IDropTarget, ReleaseStgMedium};
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -157,7 +159,9 @@ pub fn paths_of(d: &IDataObject) -> Vec<String> {
 }
 
 /// Everything on the desktop, or None if a folder could not be read just now.
-pub fn scan() -> Option<Vec<Item>> {
+/// Only sorting needs to know where a shortcut leads, and finding out is most of the work,
+/// so it is left empty for items that have a place already.
+pub fn scan(placed: &HashSet<&str>) -> Option<Vec<Item>> {
     let mut out = vec![];
     for dir in desktop_dirs()? {
         for e in std::fs::read_dir(dir).ok()? {
@@ -177,12 +181,14 @@ pub fn scan() -> Option<Vec<Item>> {
             };
             let path = p.to_string_lossy().into_owned();
             let target = match ext.as_str() {
+                _ if placed.contains(path.as_str()) => String::new(),
                 "lnk" => link_target(&path).unwrap_or_default(),
                 "url" => std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(),
                 _ => String::new(),
             };
             let name = name.trim_end_matches(" — skrót").trim_end_matches(" - Shortcut").trim().to_string();
-            out.push(Item { path, name, ext, target: target.to_lowercase() });
+            let size = (!meta.is_dir()).then_some(meta.len());
+            out.push(Item { path, name, ext, target: target.to_lowercase(), size, when: local_time(meta.last_write_time()) });
         }
     }
     for (id, default) in SPECIAL {
@@ -190,11 +196,22 @@ pub fn scan() -> Option<Vec<Item>> {
         if reg_dword(key, id).map_or(default, |v| v == 0) {
             let path = format!("::{id}");
             let name = display_name(&path).unwrap_or_else(|| "?".into());
-            out.push(Item { path, name, ext: "system".into(), target: String::new() });
+            out.push(Item { path, name, ext: "system".into(), ..Default::default() });
         }
     }
     out.sort_by_key(|i| i.name.to_lowercase());
     Some(out)
+}
+/// A file time as `2026-12-21  16:04` on this computer's clock.
+fn local_time(t: u64) -> String {
+    let f = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+    let (mut utc, mut s) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        if t == 0 || FileTimeToSystemTime(&f, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut s).is_err() {
+            return String::new();
+        }
+    }
+    format!("{}-{:02}-{:02}  {:02}:{:02}", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute)
 }
 /// Contents of a portal's folder: folders first. None if it cannot be read just now.
 pub fn list_folder(dir: &str) -> Option<Vec<Item>> {
@@ -212,7 +229,7 @@ pub fn list_folder(dir: &str) -> Option<Vec<Item>> {
             (_, Some(x)) => (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), x.to_string_lossy().to_lowercase()),
             _ => (file, String::new()),
         };
-        out.push(Item { path: p.to_string_lossy().into_owned(), name, ext, target: String::new() });
+        out.push(Item { path: p.to_string_lossy().into_owned(), name, ext, target: String::new(), size: (!meta.is_dir()).then_some(meta.len()), when: local_time(meta.last_write_time()) });
     }
     out.sort_by_cached_key(|i| (i.ext != "folder", i.name.to_lowercase()));
     if out.len() > MAX {
@@ -233,47 +250,15 @@ pub fn pick_folder(owner: HWND) -> Option<String> {
     }
 }
 
-const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-fn run_name() -> PCWSTR {
-    if std::env::var_os("DUCKDOCK_HOME").is_some() { w!("DUCKDOCK test") } else { w!("DUCKDOCK") }
-}
-pub fn autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, run_name(), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
-}
-pub fn set_autostart(on: bool) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let v: Vec<u16> = format!("\"{}\"\0", exe.display()).encode_utf16().collect();
-    let r = unsafe {
-        if on {
-            RegSetKeyValueW(HKEY_CURRENT_USER, RUN, run_name(), REG_SZ.0, Some(v.as_ptr() as *const c_void), v.len() as u32 * 2)
-        } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, run_name())
-        }
-    };
-    if r != ERROR_SUCCESS {
-        eprintln!("could not change autostart: {r:?}");
-    }
-}
-
-/// On the first start, start with Windows from now on. Later, follow the program if its folder was moved.
-pub fn keep_autostart(first: bool) {
-    let test = std::env::var_os("DUCKDOCK_HOME").is_some();
-    let Ok(exe) = std::env::current_exe() else { return };
-    // A copy opened straight from a ZIP will be gone tomorrow. Test builds leave the real entry alone.
-    if !test && (cfg!(debug_assertions) || exe.starts_with(std::env::temp_dir())) {
-        return;
-    }
-    if first || autostart() {
-        set_autostart(true);
-    }
-}
-
 /// Cheap check for "did the desktop change?".
-pub fn fingerprint() -> Option<Vec<std::ffi::OsString>> {
+pub fn fingerprint() -> Option<Vec<(std::ffi::OsString, u64)>> {
+    use std::os::windows::fs::MetadataExt;
     let mut v = vec![];
     for dir in desktop_dirs()? {
         for e in std::fs::read_dir(dir).ok()? {
-            v.push(e.ok()?.file_name());
+            // Windows hands out the time together with the name, so it costs nothing extra.
+            let e = e.ok()?;
+            v.push((e.file_name(), e.metadata().map_or(0, |m| m.last_write_time())));
         }
     }
     v.sort();

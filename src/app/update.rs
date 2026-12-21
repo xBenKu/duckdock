@@ -180,7 +180,7 @@ impl App {
             "settings" => unsafe {
                 let _ = PostMessageW(Some(self.main), WM_SETTINGS, WPARAM(0), LPARAM(0));
             },
-            "stay" => shell::set_autostart(false),
+            "stay" => autostart::set(false),
             _ => {}
         }
         self.st.fences.retain(|f| f.id != id);
@@ -205,7 +205,7 @@ impl App {
     }
     /// The first start: where the settings are, and that it starts with Windows.
     pub(super) fn welcome(&mut self) {
-        let auto = shell::autostart();
+        let auto = autostart::on();
         let mut rows = vec![head("// WELCOME", &format!("v{VERSION}")), row("Settings: click the duck next to the clock.", "", None)];
         if auto {
             rows.push(row("DUCKDOCK now starts with Windows.", "", None));

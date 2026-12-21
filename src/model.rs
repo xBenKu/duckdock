@@ -286,6 +286,10 @@ pub struct Item {
     pub ext: String,
     /// Shortcut target or link address, lower case.
     pub target: String,
+    /// Bytes. None for folders and things that are not files.
+    pub size: Option<u64>,
+    /// When it last changed, as `2026-12-21  16:04`.
+    pub when: String,
 }
 
 /// Popular programs and games, used once: to sort the desktop on the first start.
@@ -359,6 +363,8 @@ pub struct State {
     /// Hide the normal Windows icons while DUCKDOCK runs.
     pub replace_icons: bool,
     pub icon_size: u32,
+    /// Percent, on top of the scaling set in Windows.
+    pub ui_size: u32,
     /// Percent.
     pub opacity: u32,
     pub snap: bool,
@@ -399,6 +405,7 @@ impl Default for State {
             scene: Scene::Duck,
             replace_icons: true,
             icon_size: 48,
+            ui_size: 100,
             opacity: 92,
             snap: true,
             snap_size: true,
@@ -471,6 +478,7 @@ impl State {
     fn tidy(&mut self) {
         self.fences.retain(|f| !f.tabs.is_empty());
         self.icon_size = self.icon_size.clamp(16, 128);
+        self.ui_size = self.ui_size.clamp(50, 200);
         self.opacity = self.opacity.clamp(40, 100);
         self.grid_size = self.grid_size.clamp(4, 256);
         if !self.groups.iter().any(|g| g.id == 0) {
@@ -582,7 +590,7 @@ impl State {
                     continue;
                 }
                 let cols = ((w - px(12)) / px(86)).max(1);
-                let rows = |t: &Tab| if t.list { t.items.len() as i32 * px(28) } else { (t.items.len() as i32 + cols - 1) / cols * px(84) };
+                let rows = |t: &Tab| if t.list { (t.items.len() as i32 + 1) * px(20) } else { (t.items.len() as i32 + cols - 1) / cols * px(84) };
                 let h = px(46) + tabs.iter().map(rows).max().unwrap();
                 let id = self.next_id();
                 let x = if right { ox + sw - gap - w } else { ox + gap };
@@ -946,7 +954,7 @@ mod tests {
         assert_eq!(short_path("C:\\"), "C:\\");
     }
     fn item(name: &str, ext: &str, target: &str) -> Item {
-        Item { path: format!("C:\\{name}.{ext}"), name: name.into(), ext: ext.into(), target: target.into() }
+        Item { path: format!("C:\\{name}.{ext}"), name: name.into(), ext: ext.into(), target: target.into(), ..Default::default() }
     }
     fn items() -> Vec<Item> {
         vec![
@@ -1013,6 +1021,14 @@ mod tests {
         assert_eq!(all(&s), want);
         assert!(s.fences.iter().all(|f| f.y + f.h <= 300 && f.x + f.w <= 1600));
         assert!(!s.reconcile(&it));
+        // A 1920x1200 laptop at each scaling Windows offers for it.
+        for scale in [1., 1.25, 1.5, 1.75] {
+            let (w, h) = (1920, 1200 - (48. * scale) as i32);
+            s.first_layout(&it, (0, 0, w, h), scale);
+            assert!(s.fences.iter().all(|f| f.x >= 0 && f.y >= 0 && f.y + f.h <= h && f.x + f.w <= w));
+            let apart = |a: &Fence, b: &Fence| a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+            assert!(s.fences.iter().all(|a| s.fences.iter().all(|b| a.id == b.id || apart(a, b))), "{scale}");
+        }
     }
     #[test]
     fn reconcile_survives_missing_tabs_and_deleted_files() {

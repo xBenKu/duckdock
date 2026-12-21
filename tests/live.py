@@ -72,11 +72,21 @@ def names(tab): return [os.path.basename(i) for i in find(tab)[2].get('items', [
 def notes(): return [h for h in fences() if rect(h)[2] == 380]   # notes are this wide
 def lines(): return [h for h in every() if u.IsWindowVisible(h) and min(rect(h)[2:]) <= 3]
 def desk(k, a, b): u.SendMessageW(main(), 0x8003, k, pack(*a) | pack(*b) << 32)
-def autostart():
+RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'; OFF = r'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+def task(): return subprocess.run(['schtasks', '/query', '/tn', 'DUCKDOCK test', '/xml'], capture_output=True).returncode == 0
+def listed():
     import winreg
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run') as k: return bool(winreg.QueryValueEx(k, 'DUCKDOCK test'))
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as k: return bool(winreg.QueryValueEx(k, 'DUCKDOCK test'))
     except FileNotFoundError: return False
+def autostart(): return task() and not listed()   # both would start it twice
+def put(key, kind, value):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+        if value is not None: winreg.SetValueEx(k, 'DUCKDOCK test', 0, kind, value)
+        else:
+            try: winreg.DeleteValue(k, 'DUCKDOCK test')
+            except FileNotFoundError: pass
 def until(f, s=10):
     end = time.time() + s
     while time.time() < end:
@@ -116,10 +126,8 @@ def note_is_clear():
     n = notes()[0]; x, y, w, hh = rect(n)
     return all(x >= a + c or a >= x + w or y >= b + d or b >= y + hh for h in fences() if h != n for a, b, c, d in [rect(h)])
 def no_autostart():
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE) as k:
-        try: winreg.DeleteValue(k, 'DUCKDOCK test')
-        except FileNotFoundError: pass
+    put(RUN, 1, None); put(OFF, 3, None)
+    if task(): subprocess.run(['schtasks', '/delete', '/f', '/tn', 'DUCKDOCK test'], capture_output=True)
 def again():
     '''After a restart by itself: the new process, once its fences are there.'''
     p.wait(10); until(lambda: main() and len(fences()) > 2, 15); time.sleep(1)
@@ -127,6 +135,7 @@ def again():
 
 no_autostart(); p = start()
 try:
+    u.RegisterWindowMessageW.argtypes = [W.LPCWSTR]; u.PostMessageW(main(), u.RegisterWindowMessageW('TaskbarCreated'), 0, 0)
     check('first start turns on starting with Windows', autostart()); check('and says hello', until(lambda: len(notes()) == 1, 3)); shot(notes()[0], '0-welcome'); check('without covering a fence', note_is_clear())
     note_row(3); check('the note opens settings', until(lambda: bool(panel()), 3)); u.SendMessageW(panel(), 0x100, 27, 0); check('and closes', not notes() and not panel())
     subprocess.run([EXE], env=env); check('starting it again opens settings', until(lambda: bool(panel()), 3)); u.SendMessageW(panel(), 0x100, 27, 0)
@@ -196,9 +205,11 @@ try:
 
     u.SendMessageW(main(), 0x800A, 0, 0); check('settings window opens', bool(panel()))
     shot(panel(), '1-appearance')
-    press(12); check('setting the accent', state()['accent'] == 'green'); press(11 + 2); check('accent changes', state()['accent'] == 'amber')
-    press(12); press(8); check('icon style changes', state()['style'] == 'phosphor'); press(7)
-    press(11); time.sleep(1.5); shot(panel(), '1b-icons-64'); check('icon size changes', state()['icon_size'] == 64); press(10)
+    press(20); check('setting the accent', state()['accent'] == 'green'); press(21); check('accent changes', state()['accent'] == 'amber')
+    press(20); press(8); check('icon style changes', state()['style'] == 'phosphor'); press(7)
+    press(13); time.sleep(1.5); shot(panel(), '1b-icons-64'); check('icon size changes', state()['icon_size'] == 64); press(12)
+    old, n = rect(panel()), len(fences()); press(17); time.sleep(.5); new = rect(panel()); shot(panel(), '1c-interface-115')
+    check('interface size changes', state()['ui_size'] == 115 and abs(new[2] - old[2] * 1.15) < 3 and len(fences()) == n); press(16); time.sleep(.5); check('and back', rect(panel())[2:] == old[2:])
     press(2); press(8); check('grid turns on', state()['grid'] is True); time.sleep(.1); shot(panel(), '2-behaviour')
     f = find('audio')[0]; h = win(f)
     drag(h, (f['x'] + 200, f['y'] + 15), (f['x'] + 333, f['y'] + 105)); f = find('audio')[0]
@@ -239,15 +250,15 @@ try:
     h = win(find('shared')[0]); shot(h, 'fence-portal'); (portal / 'new.pdf').write_text('x'); time.sleep(7)
     check('portal files stay out of the saved state', not find('shared')[2].get('items'))
     # rows: sub, new, żaba
-    carry((P[0], P[1] + 28), Q); check('portal to portal moves the file', until(lambda: (second / 'new.pdf').exists() and not (portal / 'new.pdf').exists()))
-    time.sleep(3.5); carry((P[0], P[1] + 28), P); check('onto a subfolder moves it inside', until(lambda: (portal / 'sub/żaba.txt').exists() and not (portal / 'żaba.txt').exists()))
+    carry((P[0], P[1] + 20), Q); check('portal to portal moves the file', until(lambda: (second / 'new.pdf').exists() and not (portal / 'new.pdf').exists()))
+    time.sleep(3.5); carry((P[0], P[1] + 20), P); check('onto a subfolder moves it inside', until(lambda: (portal / 'sub/żaba.txt').exists() and not (portal / 'żaba.txt').exists()))
     f = find('audio')[0]; spot = (f['x'] + f['w'] - 60, f['y'] + f['h'] - 20); time.sleep(1)
     carry((Q[0], P[1]), spot); check('portal to fence puts it on the desktop', until(lambda: (desktop / 'new.pdf').exists() and not (second / 'new.pdf').exists()))
     check('and in the fence it was dropped on', until(lambda: 'new.pdf' in names('audio')) and 'new.pdf' not in names('docs'))
-    def double(row): at(1560, 1053 + 28 * row); h = win(find('shared')[0]); u.SendMessageW(h, 0x203, 0, 0); u.SendMessageW(h, 0x202, 0, 0); time.sleep(.5)
+    def double(row): at(1560, 1053 + 20 * row); h = win(find('shared')[0]); u.SendMessageW(h, 0x203, 0, 0); u.SendMessageW(h, 0x202, 0, 0); time.sleep(.5)
     (portal / 'sub/deep').mkdir(); (portal / 'sub/deep/nuta.mid').write_text('x'); time.sleep(3.5)
     double(0); shot(win(find('shared')[0]), 'portal-1-inside'); double(1); shot(win(find('shared')[0]), 'portal-2-deeper')
-    carry((1560, 1053 + 28), (1560, 1053))
+    carry((1560, 1053 + 20), (1560, 1053))
     check('a file dropped on .. goes one folder up', until(lambda: (portal / 'sub/nuta.mid').exists() and not (portal / 'sub/deep/nuta.mid').exists()))
     double(0); double(0); shot(win(find('shared')[0]), 'portal-3-back')
     n = names('work'); f = find('work')[0]; carry((f['x'] + 50, f['y'] + 70), Q)
@@ -316,6 +327,11 @@ try:
     shot(panel(), '7b-update'); old = pid; press_now(16 + g); check('update and restart in one click', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15) and until(lambda: again() not in (0, old), 15))
     check('no welcome after that', not notes()); subprocess.run(['taskkill', '/f', '/pid', str(again())], capture_output=True); time.sleep(1); t = (probe / 'beat').read_text(); time.sleep(.5)
     check('a killed app takes its plugins along', t == (probe / 'beat').read_text())
+    # Older versions used the list of startup programs.
+    def next_start(): u.PostMessageW(main(), 0x10, 0, 0); p.wait(5); return start()
+    no_autostart(); p = start(); check('stays off when it was turned off', not task() and not listed())
+    put(RUN, 1, 'old'); p = next_start(); check('moves on from the old startup list', until(autostart, 5))
+    no_autostart(); put(RUN, 1, 'old'); put(OFF, 3, bytes([3] + [0] * 11)); p = next_start(); check('but not when Task Manager turned it off', not task() and listed())
 finally:
     if main(): u.PostMessageW(main(), 0x10, 0, 0)
     try: p.wait(5)

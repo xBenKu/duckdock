@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 – in testing as 0.5.0-rc.1
+
+- Starts together with the desktop when you sign in, instead of waiting behind all other startup programs
+- Fences and icons appear before anything else is loaded
+- Lists look like `dir`: size, date and totals, for as much as fits
+- Interface size from 80% to 150%, on top of the scaling of each monitor
+- Icon sizes of 16 and 24
+- Telemetry shows what DUCKDOCK and its plugins use
+- The duck in the tray comes back after Explorer restarts
+
 ## 0.4.0 – 2026-12-21
 
 - Pink look

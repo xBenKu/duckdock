@@ -45,6 +45,8 @@ Click the clock to change its style. Pull its edge to make it huge. Weather, dis
 - **Snapping** to other fences, to their size, to the screen or to a grid, with lines that show what you hit
 - **Double-click** the empty desktop to hide everything, and again to bring it back
 - **Draw** a new fence anywhere on the empty desktop
+- **Lists like `dir`,** with sizes and dates, for folders and any other fence
+- **Fits your screen:** follows the scaling of each monitor, with an interface size from 80% to 150% and icons from 16 to 64 pixels
 - **Roll up** a fence to its title, and point at it to peek inside
 - **Light:** about 35 MB of memory and under 1% of the processor. Only the file search needs more, about 120 MB, because it keeps every name ready
 - **Updates itself,** and tells you what changed. You can turn that off
@@ -57,7 +59,7 @@ Click the clock to change its style. Pull its edge to make it huge. Weather, dis
 2. Unzip it anywhere and start `duckdock.exe`. Nothing else to install.
 3. Windows may say it protected your PC, because the program is not signed: choose **More info**, then **Run anyway**.
 
-Click the duck in the tray for settings (or start `duckdock.exe` again), right-click it for the menu. DUCKDOCK starts with Windows from then on; the welcome note and the settings can turn that off. To quit, right-click the duck and choose **Quit**. Settings are kept in `%APPDATA%\DUCKDOCK`.
+Click the duck in the tray for settings (or start `duckdock.exe` again), right-click it for the menu. DUCKDOCK starts with Windows from then on; the welcome note and the settings can turn that off. To quit, right-click the duck and choose **Quit**. Settings are kept in `%APPDATA%\DUCKDOCK`. To remove it, turn off **Start with Windows** in the settings, quit, and delete the folder.
 
 **What it does with your files:** nothing on its own. Files move only when you drag them in or out of a folder portal, the way Explorer would. **What it sends:** it asks GitHub about new versions, and the weather plugin sends the city you typed to open-meteo.com. That is all.
 
