@@ -1,7 +1,9 @@
 //! Icons saved between starts. Getting them from Windows took over a second of processor time.
 use crate::canvas::Img;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8] = b"DUCKICON1\n";
@@ -93,6 +95,86 @@ impl Cache {
     }
 }
 
+/// Gets new icons from Windows in a small process of its own. Windows keeps every icon it ever
+/// handed out until the process ends, about 50 KB each, so this one ends when nothing is asked for.
+#[derive(Default)]
+pub struct Fetcher {
+    child: Option<(Child, ChildStdin, BufReader<ChildStdout>)>,
+    /// It does not work here: fetch in this process instead.
+    failed: bool,
+}
+impl Fetcher {
+    pub fn get(&mut self, path: &str, n: i32) -> Option<Img> {
+        if !self.failed {
+            match self.ask(path, n) {
+                Ok(img) => return img,
+                Err(e) => {
+                    eprintln!("icons are fetched without a helper: {e}");
+                    self.failed = true;
+                    self.stop();
+                }
+            }
+        }
+        crate::shell::icon(path, n)
+    }
+    fn ask(&mut self, path: &str, n: i32) -> std::io::Result<Option<Img>> {
+        use std::os::windows::process::CommandExt;
+        if self.child.is_none() {
+            let mut c = Command::new(std::env::current_exe()?)
+                .arg("--icons")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(0x0800_0000) // no console window
+                .spawn()?;
+            let (i, o) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
+            self.child = Some((c, i, BufReader::new(o)));
+        }
+        let (_, to, from) = self.child.as_mut().unwrap();
+        to.write_all(format!("{n}\t{path}\n").as_bytes())?;
+        let mut head = [0; 4];
+        from.read_exact(&mut head)?;
+        let got = u32::from_le_bytes(head) as usize;
+        if got == 0 {
+            return Ok(None);
+        }
+        if got != n as usize {
+            return Err(std::io::Error::other("unexpected answer"));
+        }
+        let mut px = vec![0; got * got * 4];
+        from.read_exact(&mut px)?;
+        Ok(Some(Img { n: got, px: px.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() }))
+    }
+    /// Closing its input ends the helper.
+    fn stop(&mut self) {
+        if let Some((mut c, to, _)) = self.child.take() {
+            drop(to);
+            std::thread::spawn(move || c.wait());
+        }
+    }
+}
+impl Drop for Fetcher {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+/// The helper's side: one line per icon in, its size and pixels out. Size 0 means there is none.
+pub fn serve(asked: impl BufRead, mut out: impl Write) {
+    unsafe {
+        use windows::Win32::System::Com::*;
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    for line in asked.lines() {
+        let Ok(line) = line else { break };
+        let img = line.split_once('\t').and_then(|(n, path)| crate::shell::icon(path, n.parse().ok().filter(|n| (1..=1024).contains(n))?));
+        let mut d = img.as_ref().map_or(0, |i| i.n as u32).to_le_bytes().to_vec();
+        img.iter().flat_map(|i| &i.px).for_each(|p| d.extend(p.to_le_bytes()));
+        if out.write_all(&d).and_then(|_| out.flush()).is_err() {
+            break;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +195,11 @@ mod tests {
             std::fs::write(&file, &good[..n]).unwrap();
             assert!(Cache::load(file.clone()).icons.is_empty());
         }
+        // the helper answers every line, also one it cannot serve
+        let mut out = vec![];
+        serve(&b"16\tC:\\Windows\\System32\\notepad.exe\nnonsense\n0\tC:\\\n16\tC:\\no such file\n"[..], &mut out);
+        assert_eq!((out.len(), out[0]), (4 + 16 * 16 * 4 + 12, 16));
+        assert!(out[out.len() - 12..].iter().all(|b| *b == 0));
         std::fs::remove_file(file).unwrap();
         assert!(stamp("::{645FF040-5081-101B-9F08-00AA002F954E}").is_none());
     }

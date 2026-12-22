@@ -32,6 +32,10 @@ fn main() -> Result<()> {
             guard(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0));
             return Ok(());
         }
+        Some("--icons") => {
+            icons::serve(std::io::stdin().lock(), std::io::stdout().lock());
+            return Ok(());
+        }
         Some("--check-update") => {
             let dir = PathBuf::from(args.get(1).cloned().unwrap_or_default());
             let report = match updater::latest() {

@@ -164,6 +164,10 @@ try:
     desk(0, (1500, 900), (1500, 900)); check('and shows again', all(map(u.IsWindowVisible, fences())))
     for k in (1, 1, 2): desk(k, (1500, 1000), (1900, 1250))
     new = find('new fence'); check('drawing creates a fence', bool(new) and (new[0]['w'], new[0]['h']) == (400, 250))
+    old = every(); mouse = lambda kind, x, y: u.SendMessageW(main(), 0x800D, kind, pack(x, y)); mouse(0, 10, 20)
+    for i in range(400): mouse(1, 1900 - i, 1000 - i)
+    check('a big rectangle keeps up with a fast mouse', until(lambda: [rect(h) for h in every() if h not in old] == [(10, 20, 1491, 581)], .2))
+    n = len(state()['fences']); mouse(2, 12, 21); time.sleep(.1); check('and goes away', not [h for h in every() if h not in old] and len(state()['fences']) == n)
     h = win(new[0])
     for c in '\b' * 9 + 'szkoła\r': u.SendMessageW(h, 0x102, ord(c), 0)
     check('rename with Polish letters', bool(find('szkoła')))
@@ -223,7 +227,10 @@ try:
     press(7); check('size matching turns off', state()['snap_size'] is False); press(6)
     drag(h, (f['x'] + f['w'] - 4, f['y'] + f['h'] - 4), (f['x'] + f['w'] + 2, f['y'] + f['h'] + 2)); f = find('audio')[0]
     check('then only the grid counts', (f['x'] + f['w']) % 16 == 0 and (f['y'] + f['h']) % 16 == 0)
-    press(6); was = autostart(); press(6 + 7 + 5); now = autostart(); press(6 + 7 + 5)
+    press(6); was = autostart(); press(6 + 8 + 5); now = autostart(); press(6 + 8 + 5)
+    press(6 + 4 + 5); n = len(state()['fences']); old = every(); desk(1, (1500, 1000), (1900, 1250))
+    box = [h for h in every() if h not in old and rect(h) == (1500, 1000, 400, 250) and u.IsWindowVisible(h)]; check('the rectangle still shows', len(box) == 1); shot(box[0], 'draw-off'); desk(2, (1500, 1000), (1900, 1250)); time.sleep(.3)
+    check('drawing fences can be turned off', state()['draw_fences'] is False and len(state()['fences']) == n and not lines()); press(6 + 4 + 5); check('and on again', state()['draw_fences'] is True)
     check('start with Windows off and on', was and not now and autostart())
     press(4); time.sleep(.1); shot(panel(), '4-rules'); n = len(state()['rules'])
     press(6 + 1); h2 = panel()
@@ -267,6 +274,14 @@ try:
     check('every file still exists once', len(everything) == 15 and len(set(everything)) == 15)
     before = state(); carry(P, (P[0] + 60, P[1] + 100)); time.sleep(.5); check('dropping in the same folder does nothing', (portal / 'sub').is_dir() and state() == before)
     shot(win(find('second')[0]), 'fence-portal-after')
+    # A program that ends at once by itself: rundll32 without arguments.
+    shutil.copy(os.environ['WINDIR'] + '/System32/rundll32.exe', second / 'quiet.exe'); time.sleep(4)
+    marked = lambda: u.SendMessageW(main(), 0x800C, 1, 0); h = win(find('second')[0]); row = (2000, 1073)
+    def click(*m): at(*row); [u.SendMessageW(h, k, 0, 0) for k in m]
+    click(0x201, 0x202); check('a click selects the icon', marked() == 1)
+    u.SendMessageW(main(), 0x8006, 0, pack(*row)); check('a click in the same fence keeps it', marked() == 1)
+    u.SendMessageW(main(), 0x8006, 0, pack(5, 1300)); check('a click elsewhere lets go of it', marked() == 0)
+    click(0x201, 0x202, 0x203, 0x202); check('a started program does not stay selected', marked() == 0)
     if SEARCH.exists():
         f = find('search')[0]; h = win(f); at(f['x'] + 100, f['y'] + 55); u.SendMessageW(h, 0x201, 0, 0); u.SendMessageW(h, 0x202, 0, 0)
         for c in 'xyz\x7fBETAfl': u.SendMessageW(h, 0x102, ord(c), 0)
@@ -313,18 +328,18 @@ try:
     g = 5 * state()['grid']   # the grid adds five buttons above
     f = find('docs')[0]; drag(win(f), (f['x'] + 200, f['y'] + 15), (area.right - f['w'] - 12 + 200, area.top + 12 + 15)); f = find('docs')[0]
     check('a fence stands where notes usually go', f['x'] + f['w'] > area.right - 100 and f['y'] < area.top + 40)
-    press_now(2); press_now(16 + g); check('update check finds the new version', until(lambda: find('update') is not None or bool(notes()), 10))
+    press_now(2); press_now(17 + g); check('update check finds the new version', until(lambda: find('update') is not None or bool(notes()), 10))
     check('and downloads it, checked', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15))
     n = notes(); shot(n[0], 'update-note') if n else None
     check('a note on the desktop says so', len(n) == 1 and not any(f.get('note') for f in state()['fences']))
     check('the update note covers no fence', note_is_clear())
     note_row(4)
     check('"later" closes it', until(lambda: not notes(), 3))
-    press_now(2); press_now(15 + g); check('automatic updates can be turned off', state()['auto_update'] is False)
-    time.sleep(.1); shot(panel(), '7-restart'); press_now(16 + g); pid = again(); check('restart from settings', pid not in (0, p.pid) and not panel())
-    os.remove(pathlib.Path(home, 'duckdock.new.exe')); at(5, 1300); u.SendMessageW(main(), 0x800A, 0, 0); press_now(2); press_now(16 + g)
+    press_now(2); press_now(16 + g); check('automatic updates can be turned off', state()['auto_update'] is False)
+    time.sleep(.1); shot(panel(), '7-restart'); press_now(17 + g); pid = again(); check('restart from settings', pid not in (0, p.pid) and not panel())
+    os.remove(pathlib.Path(home, 'duckdock.new.exe')); at(5, 1300); u.SendMessageW(main(), 0x800A, 0, 0); press_now(2); press_now(17 + g)
     check('then it only tells about the update', until(lambda: bool(notes()), 10) and not pathlib.Path(home, 'duckdock.new.exe').exists())
-    shot(panel(), '7b-update'); old = pid; press_now(16 + g); check('update and restart in one click', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15) and until(lambda: again() not in (0, old), 15))
+    shot(panel(), '7b-update'); old = pid; press_now(17 + g); check('update and restart in one click', until(lambda: pathlib.Path(home, 'duckdock.new.exe').exists(), 15) and until(lambda: again() not in (0, old), 15))
     check('no welcome after that', not notes()); subprocess.run(['taskkill', '/f', '/pid', str(again())], capture_output=True); time.sleep(1); t = (probe / 'beat').read_text(); time.sleep(.5)
     check('a killed app takes its plugins along', t == (probe / 'beat').read_text())
     # Older versions used the list of startup programs.

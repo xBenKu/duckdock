@@ -1,5 +1,5 @@
 //! Everything that touches Windows Explorer: the desktop window, items, icons, menus.
-use crate::canvas::{Canvas, Img};
+use crate::canvas::{Canvas, Rect, Img};
 use crate::model::Item;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -313,6 +313,18 @@ pub fn icon(path: &str, n: i32) -> Option<Img> {
     }
 }
 
+/// Windows keeps freed memory for later use, also what it needed itself to find icons.
+pub fn give_back_memory() {
+    use windows::Win32::System::Memory::*;
+    unsafe {
+        let info = [1u32, 0]; // version and flags
+        let _ = HeapSetInformation(None, HeapOptimizeResources, Some(&info as *const _ as *const _), size_of_val(&info));
+        if let Ok(h) = GetProcessHeap() {
+            HeapCompact(h, HEAP_FLAGS(0));
+        }
+    }
+}
+
 /// Put a picture into a layered window that is already sized.
 /// `at` also moves it, in one step with the new picture, so nothing flickers while resizing.
 pub fn present(hwnd: HWND, c: &Canvas, alpha: u8, at: Option<(i32, i32)>) {
@@ -343,6 +355,85 @@ pub fn present(hwnd: HWND, c: &Canvas, alpha: u8, at: Option<(i32, i32)>) {
         }
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
+    }
+}
+
+/// The rectangle drawn on the desktop. Its picture is kept while it changes size: the inside stays
+/// the same everywhere, so only the edges are drawn again. That makes a big one as light as a small one.
+pub struct Band {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+    /// What was drawn over the inside last time.
+    drawn: Vec<Rect>,
+    inside: u32,
+}
+impl Band {
+    pub fn new(w: i32, h: i32, inside: u32) -> Option<Self> {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let Ok(bmp) = CreateDIBSection(Some(dc), &bitmap_info(w, h), DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                return None;
+            };
+            let bits = bits as *mut u32;
+            std::slice::from_raw_parts_mut(bits, (w * h) as usize).fill(inside);
+            Some(Self { dc, bmp, old: SelectObject(dc, bmp.into()), bits, w, h, drawn: vec![], inside })
+        }
+    }
+    pub fn fits(&self, w: i32, h: i32, inside: u32) -> bool {
+        w <= self.w && h <= self.h && inside == self.inside
+    }
+    /// `t` = thickness of the dashed edge. `label` is drawn at its place first.
+    pub fn show(&mut self, hwnd: HWND, at: (i32, i32), (w, h): (i32, i32), edge: u32, t: i32, label: Option<(&Canvas, i32, i32)>) {
+        let (w, h) = (w.clamp(1, self.w), h.clamp(1, self.h));
+        let (all, inside) = (self.w, self.inside);
+        unsafe {
+            let _ = GdiFlush(); // Windows may still be reading the picture
+            let px = std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize);
+            for r in self.drawn.drain(..) {
+                for y in r.y..r.y + r.h {
+                    px[(y * all + r.x) as usize..(y * all + r.x + r.w) as usize].fill(inside);
+                }
+            }
+            if let Some((c, x, y)) = label {
+                let r = Rect::new(x, y, c.w.min(w - x).max(0), c.h.min(h - y).max(0));
+                for k in 0..r.h {
+                    let (to, from) = (((y + k) * all + x) as usize, (k * c.w) as usize);
+                    px[to..to + r.w as usize].copy_from_slice(&c.px[from..from + r.w as usize]);
+                }
+                self.drawn.push(r);
+            }
+            let t = t.min(w).min(h);
+            for (i, r) in [Rect::new(0, 0, w, t), Rect::new(0, h - t, w, t), Rect::new(0, 0, t, h), Rect::new(w - t, 0, t, h)].into_iter().enumerate() {
+                for y in r.y..r.y + r.h {
+                    for x in r.x..r.x + r.w {
+                        if (if i < 2 { x } else { y }) / (3 * t) % 2 == 0 {
+                            px[(y * all + x) as usize] = edge;
+                        }
+                    }
+                }
+                self.drawn.push(r);
+            }
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let (to, size) = (POINT { x: at.0, y: at.1 }, SIZE { cx: w, cy: h });
+            if let Err(e) = UpdateLayeredWindow(hwnd, None, Some(&to), Some(&size), Some(self.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA) {
+                eprintln!("could not draw the rectangle: {e}");
+            }
+        }
+    }
+}
+impl Drop for Band {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bmp.into());
+            let _ = DeleteDC(self.dc);
+        }
     }
 }
 

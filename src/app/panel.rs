@@ -237,6 +237,7 @@ impl App {
                 let st = &mut self.st;
                 match t {
                     Toggle::HideOnDouble => st.hide_on_double ^= true,
+                    Toggle::DrawFences => st.draw_fences ^= true,
                     Toggle::Peek => st.peek ^= true,
                     Toggle::Snap => st.snap ^= true,
                     Toggle::SnapSize => st.snap_size ^= true,

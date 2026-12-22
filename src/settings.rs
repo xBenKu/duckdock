@@ -18,6 +18,7 @@ pub const SECTIONS: [Section; 6] = [Section::Appearance, Section::Behaviour, Sec
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Toggle {
     HideOnDouble,
+    DrawFences,
     Peek,
     Snap,
     SnapSize,
@@ -324,6 +325,7 @@ pub fn draw(i: &Info, page: &Page, s: f32, f: &mut Fonts) -> Drawn {
                 ("Match the size of other fences when resizing", st.snap_size, Toggle::SnapSize),
                 ("Snap fences to a grid when moving and resizing", st.grid, Toggle::Grid),
                 ("Double-click the desktop to hide all fences", st.hide_on_double, Toggle::HideOnDouble),
+                ("Draw new fences on the empty desktop", st.draw_fences, Toggle::DrawFences),
                 ("Point at a rolled-up fence to open it", st.peek, Toggle::Peek),
                 ("Open items with one click", st.one_click, Toggle::OneClick),
                 ("Replace the normal Windows icons", st.replace_icons, Toggle::Replace),

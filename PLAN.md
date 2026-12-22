@@ -103,7 +103,7 @@ A plugin is a separate program that prints rows as JSON and reads clicks. This k
 
 ## Search
 
-`plugins/search` is a small Rust program with its own list of every file name on the built-in disks: 2.1 million names. The list stays in a file that Windows maps into memory, so it takes about 3 MB of its own; names that are new since the last reading are kept in memory. While you search, Windows lends up to 90 MB for the file and gets it back 30 s later. It reads the disks once, three minutes after the start (13 s with two threads, about 120 MB meanwhile, while the saved list already answers), then follows changes as Windows reports them. Measured on the test PC (12 threads, 2.1 million files), median times:
+`plugins/search` is a small Rust program with its own list of every file name on the built-in disks: 2.1 million names. The list stays in a file that Windows maps into memory, so it takes about 3 MB of its own; names that are new since the last reading are kept in memory. While you search, Windows lends up to 90 MB for the file and gets it back 30 s later. It reads the disks once, three minutes after the start (13 s with two threads, about 165 MB meanwhile, while the saved list already answers), then follows changes as Windows reports them. Measured on the test PC (12 threads, 2.1 million files), median times:
 
 | Search | DUCKDOCK | Windows index, start of a word | Windows index, anywhere in the name |
 |---|---|---|---|

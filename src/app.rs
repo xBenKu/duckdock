@@ -44,7 +44,7 @@ const WM_UPDATE: u32 = WM_APP + 7;
 pub const WM_SETTINGS: u32 = WM_APP + 8;
 const WM_ICON: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
-/// From the mouse hook: 0 = double-click, 1 = drag, 2 = drag ended. lparam = start and end points.
+/// From the mouse hook: 0 = double-click, 1 = drag, 2 = drag ended, and see DRAG_ON and DRAG_LOST. lparam = start and end points.
 const WM_DESK: u32 = WM_APP + 3;
 
 struct Icons {
@@ -97,6 +97,7 @@ struct App {
     screens: Vec<Screen>,
     main: HWND,
     ghost: Option<HWND>,
+    band: Option<shell::Band>,
     /// Lines to whatever a fence is snapping to.
     lines: Vec<HWND>,
     expected: Option<dnd::Expect>,
@@ -458,7 +459,7 @@ impl App {
         self.wins.drain(..).for_each(|w| close(w.hwnd));
         self.lines.drain(..).for_each(close);
         self.drag = None;
-        self.ghost_off();
+        self.band_off();
         self.screens = Self::read_screens(self.st.ui_size);
         self.desk = Desktop::find();
         self.native_icons();
@@ -650,18 +651,42 @@ impl App {
         }
     }
 
-    /* ---------- ghost: the icon being dragged, or the fence being drawn ---------- */
-    fn ghost(&mut self, x: i32, y: i32, c: &Canvas) {
+    /* ---------- the rectangle of a fence being drawn ---------- */
+    fn band(&mut self, x: i32, y: i32, w: i32, h: i32, s: f32, text: &str) {
         let Some(d) = self.desk else { return };
         if self.ghost.is_none() {
             self.ghost = child(d);
         }
         let Some(g) = self.ghost else { return };
-        let (lx, ly) = d.local(x, y);
-        unsafe {
-            let _ = SetWindowPos(g, Some(HWND_TOP), lx, ly, c.w, c.h, SWP_NOACTIVATE);
-            shell::present(g, c, 255, None);
-            let _ = ShowWindow(g, SW_SHOWNA);
+        let green = self.st.accent.theme().green;
+        let mut one = Canvas::new(2, 1);
+        one.fill(Rect::new(0, 0, 1, 1), green, 22);
+        one.fill(Rect::new(1, 0, 1, 1), green, 255);
+        let (inside, edge) = (one.px[0], one.px[1]);
+        if !self.band.as_ref().is_some_and(|b| b.fits(w, h, inside)) {
+            // A little more than needed, so it does not have to grow at every step.
+            self.band = shell::Band::new(w + 400, h + 300, inside);
+        }
+        let label = (!text.is_empty()).then(|| {
+            let size = 18. * s;
+            let mut c = Canvas::new(self.fonts.width(text, size) + 2, view::px(26., s));
+            c.fill(Rect::new(0, 0, c.w, c.h), green, 22);
+            c.text(&mut self.fonts, 0, 0, text, size, green);
+            c
+        });
+        if let Some(b) = &mut self.band {
+            b.show(g, d.local(x, y), (w, h), edge, view::px(1., s).max(1), label.as_ref().map(|c| (c, view::px(8., s), view::px(6., s))));
+            unsafe {
+                let _ = ShowWindow(g, SW_SHOWNA);
+            }
+        }
+    }
+    fn band_off(&mut self) {
+        self.band = None;
+        if let Some(g) = self.ghost.take() {
+            unsafe {
+                let _ = DestroyWindow(g);
+            }
         }
     }
     /// Other fences as they appear now: a rolled-up one is only its title.
@@ -693,15 +718,23 @@ impl App {
             }
         }
     }
-    fn ghost_off(&mut self) {
-        if let Some(g) = self.ghost.take() {
-            unsafe {
-                let _ = DestroyWindow(g);
-            }
-        }
-    }
 
     /* ---------- mouse ---------- */
+    /// Nothing stays selected, except in a fence that contains `keep`.
+    fn deselect(&mut self, keep: Option<POINT>) {
+        let ids: Vec<u32> = self.wins.iter_mut().filter(|w| w.look.sel.is_some() && !keep.is_some_and(|p| inside(w.r, p))).map(|w| {
+            w.look.sel = None;
+            w.id
+        }).collect();
+        for id in ids {
+            self.paint(id);
+        }
+    }
+    /// Opens it. The mark has done its job then, like in the Start menu.
+    fn launch(&mut self, path: &str) {
+        self.deselect(None);
+        shell::open(path);
+    }
     fn mouse_down(&mut self, id: u32) {
         let at = cursor();
         self.end_rename(true);
@@ -876,7 +909,7 @@ impl App {
                         if row.input.is_some() {
                             self.start_typing(id);
                         } else if one && let Some(p) = self.path_at(id, i) {
-                            shell::open(&p);
+                            self.launch(&p);
                         }
                     } else if let Some(plugin) = &t.plugin {
                         if let Some(row) = t.rows.get(i).and_then(|r| r.id.as_ref()) {
@@ -885,7 +918,7 @@ impl App {
                         }
                     } else if one && let Some(path) = t.items.get(i).cloned() {
                         if let Some(p) = self.browse(id, path) {
-                            shell::open(&p);
+                            self.launch(&p);
                         }
                     }
                 }
@@ -1050,16 +1083,9 @@ impl App {
         let s = self.screen_at(a.x, a.y).scale;
         let ok = w >= view::px(150., s) && h >= view::px(100., s);
         if !done {
-            let t = self.st.accent.theme();
-            let mut c = Canvas::new(w, h);
-            c.fill(Rect::new(0, 0, w, h), t.green, 22);
-            c.border(Rect::new(0, 0, w, h), t.green, view::px(1., s).max(1), true);
-            if ok {
-                c.text(&mut self.fonts, view::px(8., s), view::px(6., s), "Release to create a fence", 18. * s, t.green);
-            }
-            return self.ghost(x, y, &c);
+            return self.band(x, y, w, h, s, if ok && self.st.draw_fences { "Release to create a fence" } else { "" });
         }
-        self.ghost_off();
+        self.band_off();
         if ok {
             let (mut x, mut y, mut w, mut h) = (x, y, w, h);
             if self.st.grid {
@@ -1327,6 +1353,7 @@ unsafe extern "system" fn fence_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_LBUTTONUP if dnd::simulate(true) => true,
         WM_MOUSEMOVE => {
             if let Some(i) = id()
+                && !(DOWN.load(Relaxed) && DRAGGED.load(Relaxed)) // drawing over it is not pointing at it
                 && let Some(path) = with(|a| a.mouse_move(i)).flatten()
             {
                 dnd::start(h, &path);
@@ -1362,7 +1389,7 @@ unsafe extern "system" fn fence_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     _ => None,
                 });
                 if let Some(Some(p)) = path {
-                    shell::open(&p);
+                    with(|a| a.launch(&p));
                 }
             }
             true
@@ -1487,6 +1514,11 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 a.panel_icons();
             });
         }
+        WM_TIMER if w.0 == BAND_TIMER => unsafe {
+            let _ = KillTimer(Some(h), BAND_TIMER);
+            DRAWN.store(0, Relaxed);
+            SendMessageW(h, WM_DESK, Some(WPARAM(DRAG_ON)), Some(LPARAM(START.load(Relaxed))));
+        },
         WM_TIMER if w.0 == DESKTOP_TIMER => {
             with(|a| {
                 if Desktop::find().is_some() {
@@ -1556,18 +1588,43 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 if here.is_some() {
                     a.leave_text();
                 }
+                a.deselect(Some(p));
             });
         }
         WM_DESK => {
             let at = |v: isize| POINT { x: v as i16 as i32, y: (v >> 16) as i16 as i32 };
-            let (a, b) = (at(l.0), at(l.0 >> 32));
-            with(|app| match w.0 {
+            let (a, mut b) = (at(l.0), at(l.0 >> 32));
+            let mut kind = w.0;
+            if kind == DRAG_ON {
+                WAITING.store(false, Relaxed);
+                if !DOWN.load(Relaxed) {
+                    return LRESULT(0); // the end of it is next
+                }
+                // More often than the screen changes makes no sense. The timer shows the last position.
+                let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } as isize;
+                unsafe {
+                    if now - DRAWN.load(Relaxed) < 6 {
+                        SetTimer(Some(h), BAND_TIMER, 10, None);
+                        return LRESULT(0);
+                    }
+                }
+                DRAWN.store(now, Relaxed);
+                (kind, b) = (1, at(POINTER.load(Relaxed)));
+            }
+            if kind != 0 {
+                unsafe {
+                    let _ = KillTimer(Some(h), BAND_TIMER);
+                }
+            }
+            with(|app| match kind {
+                DRAG_LOST => app.band_off(),
                 _ if !app.st.replace_icons => {} // Windows icons are in use: leave the mouse to them
                 0 if !app.st.hide_on_double => {}
                 0 => {
                     app.hidden = !app.hidden;
                     app.paint_all();
                 }
+                2 if !app.st.draw_fences => app.band_off(),
                 k if !app.hidden => app.draw_fence(a, b, k == 2),
                 _ => {}
             });
@@ -1582,11 +1639,28 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         #[cfg(debug_assertions)]
         m if m == WM_APP + 9 => FAKE.store(l.0, Relaxed),
         #[cfg(debug_assertions)]
+        m if m == WM_APP + 13 => {
+            // A pretend mouse on the empty desktop: 0 = down, 1 = move, 2 = up.
+            let p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+            match w.0 {
+                0 => {
+                    DRAGGED.store(false, Relaxed);
+                    START.store(pack(p), Relaxed);
+                    DOWN.store(true, Relaxed);
+                }
+                1 => moved(p),
+                _ => released(p),
+            }
+        }
+        #[cfg(debug_assertions)]
         m if m == WM_APP + 10 => panel::open(),
         // How visible a fence is right now, in percent.
         #[cfg(debug_assertions)]
         // Whether someone is typing in a fence.
         #[cfg(debug_assertions)]
+        m if m == WM_APP + 12 && w.0 == 1 => {
+            return LRESULT(with(|a| a.wins.iter().filter(|w| w.look.sel.is_some()).count()).unwrap_or(0) as isize);
+        }
         m if m == WM_APP + 12 => {
             return LRESULT(with(|a| a.wins.iter().any(|w| w.look.typing || w.look.rename.is_some())).unwrap_or(false) as isize);
         }
@@ -1645,6 +1719,14 @@ static ICONS_DUE: AtomicBool = AtomicBool::new(false);
 static TASKBAR: AtomicU32 = AtomicU32::new(0);
 const DESKTOP_TIMER: usize = 3;
 const PLUGIN_TIMER: usize = 4;
+const BAND_TIMER: usize = 5;
+/// The mouse moved while drawing: go and look where it is now. One at a time, however fast it moves.
+const DRAG_ON: usize = 3;
+/// Another program came to the front in the middle of it.
+const DRAG_LOST: usize = 4;
+static WAITING: AtomicBool = AtomicBool::new(false);
+static POINTER: AtomicIsize = AtomicIsize::new(0);
+static DRAWN: AtomicIsize = AtomicIsize::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static DOWN: AtomicBool = AtomicBool::new(false);
 static DRAGGED: AtomicBool = AtomicBool::new(false);
@@ -1673,9 +1755,7 @@ fn pressed(p: POINT, time: u32) {
     if desk {
         let quick = time.wrapping_sub(LAST_TIME.load(Relaxed) as u32) < unsafe { GetDoubleClickTime() };
         if quick && !far(LAST.load(Relaxed), p) {
-            unsafe {
-                let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_DESK, WPARAM(0), LPARAM(pack(p) | pack(p) << 32));
-            }
+            tell(0, pack(p) | pack(p) << 32);
             DOWN.store(false, Relaxed);
             LAST_TIME.store(0, Relaxed);
         } else {
@@ -1713,7 +1793,9 @@ fn watch_mouse() {
             (false, Some(h)) => {
                 let _ = UnhookWindowsHookEx(h);
                 HOOK.set(None);
-                DOWN.store(false, Relaxed);
+                if DOWN.swap(false, Relaxed) && DRAGGED.load(Relaxed) {
+                    tell(DRAG_LOST, 0);
+                }
             }
             // Forget clicks made in other programs: the state remembers one until it is asked.
             (false, None) => _ = GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32),
@@ -1724,29 +1806,35 @@ fn watch_mouse() {
 unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     watch_mouse();
 }
+fn tell(kind: usize, ends: isize) {
+    let _ = unsafe { PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_DESK, WPARAM(kind), LPARAM(ends)) };
+}
+fn moved(p: POINT) {
+    if DOWN.load(Relaxed) && (DRAGGED.load(Relaxed) || far(START.load(Relaxed), p)) {
+        DRAGGED.store(true, Relaxed);
+        POINTER.store(pack(p), Relaxed);
+        if !WAITING.swap(true, Relaxed) {
+            tell(DRAG_ON, START.load(Relaxed));
+        }
+    }
+}
+fn released(p: POINT) {
+    if DOWN.swap(false, Relaxed) && DRAGGED.load(Relaxed) {
+        tell(2, START.load(Relaxed) | pack(p) << 32);
+    }
+}
 /// Only watches. Every event is passed on unchanged.
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == 0 {
             let e = &*(l.0 as *const MSLLHOOKSTRUCT);
-            let send = |k: usize| {
-                let ends = START.load(Relaxed) | pack(e.pt) << 32;
-                let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_DESK, WPARAM(k), LPARAM(ends));
-            };
             if [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN].contains(&(w.0 as u32)) {
                 let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as *mut _)), WM_CLICK, WPARAM(0), LPARAM(pack(e.pt)));
             }
             match w.0 as u32 {
                 WM_LBUTTONDOWN => pressed(e.pt, e.time),
-                WM_MOUSEMOVE if DOWN.load(Relaxed) && (DRAGGED.load(Relaxed) || far(START.load(Relaxed), e.pt)) => {
-                    DRAGGED.store(true, Relaxed);
-                    send(1);
-                }
-                WM_LBUTTONUP => {
-                    if DOWN.swap(false, Relaxed) && DRAGGED.load(Relaxed) {
-                        send(2);
-                    }
-                }
+                WM_MOUSEMOVE => moved(e.pt),
+                WM_LBUTTONUP => released(e.pt),
                 _ => {}
             }
         }
@@ -1780,36 +1868,33 @@ pub fn run(file: PathBuf) -> Result<()> {
         let target = main.0 as isize;
         std::thread::spawn(move || {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let mut saved = icons::Cache::load(icon_file);
-            loop {
-                let (key, path, n) = match jobs.recv_timeout(Duration::from_secs(3)) {
-                    Ok(j) => j,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        saved.save(icons::now()); // a quiet moment
-                        match jobs.recv() {
-                            Ok(j) => j,
-                            Err(_) => break,
+            // The saved icons and the helper take memory only while icons are being fetched.
+            while let Ok(first) = jobs.recv() {
+                let mut fetcher = icons::Fetcher::default();
+                let mut saved = icons::Cache::load(icon_file.clone());
+                let mut next = Some(first);
+                while let Some((key, path, n)) = next.take().or_else(|| jobs.recv_timeout(Duration::from_secs(3)).ok()) {
+                    // One icon stands for all files of a kind, whichever of them was first.
+                    let stamp = if key.starts_with('*') { Some(0) } else { icons::stamp(&path) };
+                    let now = icons::now();
+                    let img = stamp.and_then(|s| saved.get(&key, n, s, now)).or_else(|| {
+                        let img = fetcher.get(&path, n)?;
+                        if let Some(s) = stamp {
+                            saved.put(&key, n, s, now, &img);
                         }
+                        Some(img)
+                    });
+                    if let Some(img) = img {
+                        let _ = done.send((key, img));
+                        if ICONS_DUE.swap(true, Relaxed) {
+                            continue; // the app has not looked yet and will find this one too
+                        }
+                        let _ = PostMessageW(Some(HWND(target as *mut _)), WM_ICON, WPARAM(0), LPARAM(0));
                     }
-                    Err(_) => break,
-                };
-                // One icon stands for all files of a kind, whichever of them was first.
-                let stamp = if key.starts_with('*') { Some(0) } else { icons::stamp(&path) };
-                let now = icons::now();
-                let img = stamp.and_then(|s| saved.get(&key, n, s, now)).or_else(|| {
-                    let img = shell::icon(&path, n)?;
-                    if let Some(s) = stamp {
-                        saved.put(&key, n, s, now, &img);
-                    }
-                    Some(img)
-                });
-                if let Some(img) = img {
-                    let _ = done.send((key, img));
-                    if ICONS_DUE.swap(true, Relaxed) {
-                        continue; // the app has not looked yet and will find this one too
-                    }
-                    let _ = PostMessageW(Some(HWND(target as *mut _)), WM_ICON, WPARAM(0), LPARAM(0));
                 }
+                saved.save(icons::now()); // a quiet moment
+                drop((saved, fetcher));
+                shell::give_back_memory();
             }
         });
 
@@ -1859,6 +1944,7 @@ pub fn run(file: PathBuf) -> Result<()> {
             screens,
             main,
             ghost: None,
+            band: None,
             lines: vec![],
             expected: None,
             hurry: 0,

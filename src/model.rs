@@ -373,6 +373,8 @@ pub struct State {
     pub grid: bool,
     pub grid_size: u32,
     pub hide_on_double: bool,
+    /// Dragging on the empty desktop makes a fence. When off, it only draws the rectangle.
+    pub draw_fences: bool,
     pub peek: bool,
     pub one_click: bool,
     pub auto_update: bool,
@@ -412,6 +414,7 @@ impl Default for State {
             grid: false,
             grid_size: 16,
             hide_on_double: true,
+            draw_fences: true,
             peek: true,
             one_click: false,
             auto_update: true,

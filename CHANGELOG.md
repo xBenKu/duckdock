@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 – in testing as 0.5.0-rc.2
+## 0.5.0 – 2026-12-22
 
 - Starts together with the desktop when you sign in, instead of waiting behind all other startup programs
 - Fences and icons appear before anything else is loaded
@@ -13,6 +13,10 @@
 - Search reads the disks three minutes after the start, not while Windows is still starting. The saved list answers until then
 - The mouse is only watched while the desktop is in use, not in games and other programs
 - The wallpaper stops on every monitor that is fully covered, also by several windows together
+- Memory no longer grows with every new icon the search shows: a small helper gets icons from Windows and ends after 3 seconds
+- An icon no longer stays selected after you start it or click somewhere else
+- Drawing new fences on the desktop can be turned off. The green rectangle stays
+- A big rectangle drawn on the desktop keeps up with a fast mouse
 
 ## 0.4.0 – 2026-12-21
 

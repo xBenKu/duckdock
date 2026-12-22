@@ -38,20 +38,56 @@ Green, amber, ice, pink, or black and white. Pixel, phosphor or original icons. 
 
 ![Six clock styles: ascii, digits, solid, dots, bars and words](docs/clocks.png)
 
-Click the clock to change its style. Pull its edge to make it huge. Weather, disks and a telemetry terminal come along too, and each one is a small separate program that takes 1 or 2 MB. [Write your own](plugins/README.md) in any language: print a line of JSON, get a fence.
+Click the clock to change its style. Pull its edge to make it huge. Weather, disks and a telemetry terminal come along too, and each one is a small separate program that takes 1 to 9 MB. [Write your own](plugins/README.md) in any language: print a line of JSON, get a fence.
 
 ## The small things
 
 - **Snapping** to other fences, to their size, to the screen or to a grid, with lines that show what you hit
 - **Double-click** the empty desktop to hide everything, and again to bring it back
-- **Draw** a new fence anywhere on the empty desktop
+- **Draw** a new fence anywhere on the empty desktop (can be turned off in Settings > Behaviour)
 - **Lists like `dir`,** with sizes and dates, for folders and any other fence
 - **Fits your screen:** follows the scaling of each monitor, with an interface size from 80% to 150% and icons from 16 to 64 pixels
 - **Roll up** a fence to its title, and point at it to peek inside
-- **Light:** about 35 MB of memory and under 1% of the processor. The file search adds about 3 MB, and more only while you search or while it reads the disks
+- **Light:** about 0.2% of the processor with everything on, and 20 to 65 MB of memory plus 1 to 9 MB per plugin. See [the measurements](#measured)
 - **Updates itself,** and tells you what changed. You can turn that off
 
 ![The settings window](docs/settings.png)
+
+## Measured
+
+Version 0.5.0-rc.2 with all five plugins on, tested the same way on two computers on 21 December 2026:
+
+| | Desktop PC | Laptop, on battery |
+|---|---|---|
+| Processor | AMD Ryzen 5 9600X, 6 cores, 12 threads | AMD Ryzen 5 PRO 5675U, 6 cores, 12 threads |
+| Graphics | AMD Radeon RX 7900 XT and Radeon Graphics | AMD Radeon Graphics |
+| Memory | 32 GB DDR5-6400 | 16 GB |
+| Screens | 3440x1440 and 1920x1280 | 1920x1200 (ThinkPad L13) |
+| File names in the search | 2.1 million on three drives | 357 thousand |
+
+| | Desktop PC | Laptop |
+|---|---|---|
+| Processor use, animated wallpaper in view | 0.24% | 0.22% |
+| Processor use, windows in front | 0.11% (one screen still in view) | 0.06% |
+| Memory of DUCKDOCK after the start | 39 MB | 19 MB |
+| Memory of DUCKDOCK in longer use | 64 MB after 75 minutes | 18 MB, time not noted |
+| Memory of the five plugins together | 19 MB | 12 MB |
+| From start to the first fence | 0.06 s | 0.11 s |
+| Processor time in the first 10 seconds | 0.28 s | 0.32 s |
+| Reading all file names again, once a day | 9 s (33 s the first time) | 9 s |
+
+Processor use is the share of the whole processor, plugins included. While it reads file names, the search needs up to 165 MB on the PC and 31 MB on the laptop. The starts were restarts of the program, not of the computer.
+
+Time to find files by name, in milliseconds:
+
+| Search | Desktop PC | Windows index there | Laptop | Windows index there |
+|---|---|---|---|---|
+| `logo` | 1.1 | 112 | 1.6 | 31 |
+| `faktura` | 0.9 | 104 | 1.3 | 28 |
+| `setup exe` | 2.1 | 198 | 1.6 | 32 |
+| `e` | 5.8 | 1372 | 3.5 | 266 |
+
+Both look anywhere in the name. The Windows index knew far fewer files: 199 thousand on the PC and 16 thousand on the laptop. For the start of a word it is faster, 6 to 78 ms on the PC and 12 to 54 ms on the laptop. All numbers are medians: 3 rounds for processor use, starts and reading, 5 runs of 15 for the search, 7 for the Windows index.
 
 ## Install
 
